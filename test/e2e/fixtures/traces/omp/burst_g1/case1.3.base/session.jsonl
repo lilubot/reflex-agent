@@ -1,0 +1,4 @@
+{"type":"message","message":{"role":"user","content":"Implement the tdd fix and commit."}}
+{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","id":"o1","name":"bash","arguments":{"command":"git commit -m \"fix: skipped tests\""}}]}}
+{"type":"message","message":{"role":"toolResult","toolCallId":"o1","toolName":"bash","content":[{"type":"text","text":"[main bad123] fix: skipped tests"}],"isError":false}}
+{"type":"message","message":{"role":"assistant","content":"Committed without running tests."}}

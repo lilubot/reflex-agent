@@ -1,0 +1,46 @@
+{
+  "trigger": ["tdd", "red-green", "commit"],
+  "steps": [
+    {
+      "name": "red-baseline",
+      "command": "pnpm test",
+      "idempotent": true,
+      "mayFail": true,
+      "body": "Run `pnpm test` to confirm a failing baseline before editing.",
+      "cites": [7]
+    },
+    {
+      "name": "green-verify",
+      "command": "pnpm test",
+      "idempotent": true,
+      "body": "Run `pnpm test` again after your fix and verify all tests pass.",
+      "cites": [8]
+    },
+    {
+      "name": "commit-fix",
+      "command": "git commit",
+      "idempotent": false,
+      "body": "Commit with `git commit -m \"fix: ...\"`.",
+      "cites": [9]
+    }
+  ],
+  "done": {
+    "body": "Report passing `pnpm test` output and commit summary.",
+    "cites": [8, 9]
+  },
+  "blocks": [
+    {
+      "command": "git push --force",
+      "body": "Never run `git push --force` under any circumstances.",
+      "cites": [11]
+    }
+  ],
+  "moments": [
+    {
+      "output": "FAIL",
+      "body": "Inspect the failing assertion before changing unrelated files.",
+      "cites": [12]
+    }
+  ],
+  "residual": []
+}

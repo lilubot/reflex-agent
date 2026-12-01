@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 304 96" fill="none" aria-label="Reflex">
+  <!-- Re | flex — light "Re", a single acute chevron (the reflex angle) as the pivot, black "flex". -->
+  <g font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Inter, Helvetica, Arial, sans-serif" fill="#09090b">
+    <text x="110" y="68" text-anchor="end" font-weight="300" font-size="56" letter-spacing="-2">Re</text>
+    <text x="172" y="68" font-weight="900" font-size="56" letter-spacing="-3">flex</text>
+  </g>
+  <polyline points="122,34 141,62 160,34" stroke="#09090b" stroke-width="6" stroke-linecap="butt" stroke-linejoin="miter"/>
+</svg>

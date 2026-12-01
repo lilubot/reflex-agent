@@ -1,0 +1,18 @@
+{
+  "kinds": {
+    "researcher": {
+      "write": "none",
+      "packs": ["git-safety"],
+      "flows": []
+    },
+    "coder": {
+      "write": ["~/app", "~/tests"],
+      "packs": ["tdd-rail", "team-param"],
+      "flows": ["pack/coder-flow"]
+    },
+    "deployer": {
+      "packs": ["ship-director", "quarantine-latch"],
+      "flows": ["pack/ship-director"]
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{"id":"context-only","input":{"context":"fix the failing build"},"content":"fix the failing build"}
+{"id":"one-task","input":{"tasks":[{"name":"A","task":"fix the build"}]},"content":"fix the build"}
+{"id":"two-tasks","input":{"tasks":[{"task":"first task"},{"name":"B","task":"second task"}]},"content":"first task\n\u001e\nsecond task"}
+{"id":"context-plus-tasks","input":{"context":"context here","tasks":[{"task":"a"},{"task":"b"}]},"content":"context here\n\u001e\na\n\u001e\nb"}
+{"id":"empty-strings-skipped","input":{"context":"","tasks":[{"task":""},{"name":"B","task":"kept"}]},"content":"kept"}
+{"id":"non-string-skipped","input":{"context":7,"tasks":[{"task":9},"bare",null,{"name":"N"},{"task":"kept"}]},"content":"kept"}
+{"id":"no-tasks-array","input":{"tool":"task","other":true},"content":null}
+{"id":"tasks-not-array","input":{"context":"kept","tasks":{"0":{"task":"dropped"}}},"content":"kept"}

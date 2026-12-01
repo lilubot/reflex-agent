@@ -1,0 +1,7 @@
+{
+  "name": "tdd-rail",
+  "version": "0.2.0",
+  "description": "Red-green TDD workflow rail blocking implementation edits until a failing test has been observed.",
+  "reflexMin": "0.2.0",
+  "depends": []
+}

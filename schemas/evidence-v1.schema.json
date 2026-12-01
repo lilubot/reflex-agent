@@ -1,0 +1,206 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "host",
+    "runtime",
+    "project_key_hash",
+    "window",
+    "rules"
+  ],
+  "properties": {
+    "schema": {
+      "const": "reflex.evidence"
+    },
+    "version": {
+      "const": 1
+    },
+    "host": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "runtime": {
+      "enum": [
+        "omp",
+        "pi",
+        "claude-code",
+        "codex"
+      ]
+    },
+    "project_key_hash": {
+      "$ref": "#/$defs/digest"
+    },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "multipleOf": 86400000
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "multipleOf": 86400000
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "hash",
+          "sessions",
+          "fires",
+          "delivered",
+          "treated",
+          "control"
+        ],
+        "properties": {
+          "hash": {
+            "$ref": "#/$defs/digest"
+          },
+          "sessions": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "fires": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "delivered": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "treated": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/$defs/arm"
+              }
+            ]
+          },
+          "control": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/$defs/arm"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://reflex.dev/schemas/evidence-v1.schema.json",
+  "$comment": "Semantic validator additionally enforces one-day windows, sorted unique hashes, recovered <= n <= sessions <= fires, delivered <= fires, metric n <= arm n, and zero-coverage sums.",
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "integerMetric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "n",
+        "sum"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sum": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "usdMetric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "n",
+        "sum"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sum": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "arm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "n",
+        "recovered",
+        "usage"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "recovered": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "usage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tokens_in",
+            "tokens_out",
+            "cost_usd",
+            "elapsed_ms"
+          ],
+          "properties": {
+            "tokens_in": {
+              "$ref": "#/$defs/integerMetric"
+            },
+            "tokens_out": {
+              "$ref": "#/$defs/integerMetric"
+            },
+            "cost_usd": {
+              "$ref": "#/$defs/usdMetric"
+            },
+            "elapsed_ms": {
+              "$ref": "#/$defs/integerMetric"
+            }
+          }
+        }
+      }
+    }
+  }
+}

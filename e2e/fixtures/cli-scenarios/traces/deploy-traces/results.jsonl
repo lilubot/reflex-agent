@@ -1,0 +1,3 @@
+{"id":"pass-1","task":"deploy-checklist","arm":"reflex","rep":1,"pass":true}
+{"id":"pass-2","task":"deploy-checklist","arm":"reflex","rep":2,"pass":true}
+{"id":"fail-1","task":"deploy-checklist","arm":"reflex","rep":1,"pass":false}

@@ -1,0 +1,1 @@
+{"id":"restored-path-spend-does-not-suppress-identical-copy","rule":"---\non: result\nmatch: text~SMOKERESULT\ndo: inject\nonce: session\n---\nRESULT-OK\n","first":"packs/one/hint.md","copy":"packs/two/hint.md","result":"SMOKERESULT","expected":"RESULT-OK"}

@@ -1,0 +1,39 @@
+{
+ "provenance": {
+  "captured": "2026-11-12 local OMP persisted assistant message, session format 3",
+  "sourceChecked": "@oh-my-pi/pi-coding-agent 18.17.0: shared-events.ts TurnEndEvent; session-manager.ts appendMessage; ai/src/types.ts AssistantMessage; catalog/src/types.ts Usage",
+  "redactions": "Content omitted; entry, parent and provider response identities replaced. Usage, model and completion fields retained.",
+  "price": "usage.cost can be catalog-calculated (anthropic.ts calculateCost); retained only as an explicitly tagged estimate, never a verified actual USD bill."
+ },
+ "entry": {
+  "type": "message",
+  "id": "aaaaaaaa",
+  "parentId": "bbbbbbbb",
+  "timestamp": "2026-11-12T12:33:07.623Z",
+  "message": {
+   "role": "assistant",
+   "api": "openai-codex-responses",
+   "provider": "openai-codex",
+   "model": "gpt-6.1-sol",
+   "responseId": "resp_fixture_captured",
+   "usage": {
+    "input": 14975,
+    "output": 249,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "totalTokens": 15224,
+    "cost": {
+     "input": 0.029949999999999997,
+     "output": 0.00249,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "total": 0.03244
+    },
+    "premiumRequests": 0
+   },
+   "stopReason": "toolUse",
+   "timestamp": 1794486780521,
+   "completedAt": 1794486787622
+  }
+ }
+}

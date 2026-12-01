@@ -1,0 +1,7 @@
+{
+  "name": "quarantine-latch",
+  "version": "0.2.0",
+  "description": "Freeze writes and gate risky shell commands with a TTL checkpoint after sensitive infrastructure edits.",
+  "reflexMin": "0.2.0",
+  "depends": []
+}

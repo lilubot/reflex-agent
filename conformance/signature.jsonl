@@ -1,0 +1,52 @@
+{"id":"edit-anchor-index","text":"This edit anchors to lines 12 of src/omp/index.ts that [src/omp/index.ts#FCF7] never displayed (it showed a partial range, a search hit, or a folded summary).\n  12: throw new Error(\"x\")","expect":"this edit anchors to lines # of file that tag never displayed"}
+{"id":"edit-anchor-range","text":"This edit anchors to lines 419-457 of test/loop/lifecycle.test.ts that [test/loop/lifecycle.test.ts#4EE3] never displayed (it showed a partial range, a search hit, or a folded summary).","expect":"this edit anchors to lines # of file that tag never displayed"}
+{"id":"edit-anchor-windows-bare-tag","text":"This edit anchors to lines 9, 10, 11 of C:\\repo\\app.py that #3F2A never displayed (it showed a partial range,","expect":"this edit anchors to lines # of file that tag never displayed"}
+{"id":"edit-not-fully-displayed-stays-distinct","text":"This edit anchors to lines 7, 44 of docs/decisions/905.md that were not fully displayed. Read the file.","expect":"this edit anchors to lines # of file that were not fully displayed. read the file."}
+{"id":"ext-basename","text":"Error: 2 errors found in tsconfig.json","expect":"error: # errors found in file"}
+{"id":"ext-basename-other-file","text":"Error: 2 errors found in package.json","expect":"error: # errors found in file"}
+{"id":"extensionless-path-keeps-basename","text":"/repo/worktrees/pr-triage","expect":"pr-triage"}
+{"id":"typeerror-stays","text":"TypeError: x","expect":"typeerror: x"}
+{"id":"keyerror-stays","text":"KeyError: 'y'","expect":"keyerror: 'y'"}
+{"id":"bare-file-line","text":"Error: cannot load app.ts:12","expect":"error: cannot load file"}
+{"id":"path-file-line","text":"Error: cannot load src/app.ts:12","expect":"error: cannot load file"}
+{"id":"dotfile-not-extension","text":"Error: missing config/.env","expect":"error: missing .env"}
+{"id":"non-ascii-basename-stays","text":"Error: cannot load café.md","expect":"error: cannot load café.md"}
+{"id":"tag-before-non-ascii","text":"Error: bad #3F2Aé","expect":"error: bad tagé"}
+{"id":"digits-in-extensionless-basename","text":"Error: missing /usr/bin/python3","expect":"error: missing python#"}
+{"id":"digits-in-extensionless-basename-other","text":"Error: missing /opt/python4","expect":"error: missing python#"}
+{"id":"member-access-map-stays","text":"TypeError: x.map is not a function","expect":"typeerror: x.map is not a function"}
+{"id":"member-access-then-stays","text":"TypeError: x.then is not a function","expect":"typeerror: x.then is not a function"}
+{"id":"dotted-module-name-stays","text":"ModuleNotFoundError: No module named 'foo.bar'","expect":"modulenotfounderror: no module named 'foo.bar'"}
+{"id":"dotted-module-name-other-stays","text":"ModuleNotFoundError: No module named 'foo.baz'","expect":"modulenotfounderror: no module named 'foo.baz'"}
+{"id":"aggregate-summary-skipped-for-real-failure","text":"Pytest: 3 passed, 1 failed in 2.10s\nAssertionError: totals differ","expect":"assertionerror: totals differ"}
+{"id":"aggregate-summary-alone-is-empty","text":"Pytest: 12 passed, 2 failed in 0.40s","expect":""}
+{"id":"host-trailer-after-traceback-typeerror","text":"Traceback (most recent call last):\n  File \"<string>\", line 3, in <module>\nTypeError: x\n\nWall time: 0.41 seconds\n\nCommand exited with code 1","expect":"typeerror: x"}
+{"id":"host-trailer-after-traceback-keyerror","text":"Traceback (most recent call last):\n  File \"<string>\", line 3, in <module>\nKeyError: 'y'\n\nWall time: 0.41 seconds\n\nCommand exited with code 1","expect":"keyerror: 'y'"}
+{"id":"host-trailer-after-traceback-crlf","text":"Traceback (most recent call last):\r\n  File \"<string>\", line 3, in <module>\r\nTypeError: x\r\n\r\nWall time: 0.41 seconds\r\n\r\nCommand exited with code 1","expect":"typeerror: x"}
+{"id":"rtk-count-and-log-pointer-around-failure","text":"PASS (4) FAIL (1)\n\n1. parser rejects empty match\n[full output: \"~/rtk/tee/1_vitest.log\"]\n\nCommand exited with code 1","expect":"#. parser rejects empty match"}
+{"id":"rtk-counts-and-trailers-alone-are-empty","text":"PASS (0) FAIL (0)\n[full output: \"~/rtk/tee/1_vitest.log\"]\n\nWall time: 2.27 seconds\n\nCommand exited with code 1","expect":""}
+{"id":"wall-time-trailer-alone-is-empty","text":"Wall time: 0.41 seconds","expect":""}
+{"id":"exit-code-trailer-alone-is-empty","text":"Command exited with code 1","expect":""}
+{"id":"exit-code-trailer-case-insensitive","text":"COMMAND EXITED WITH CODE 2\r\nWALL TIME: 1.5 S","expect":""}
+{"id":"count-inside-error-line-is-evidence","text":"AssertionError: expected 1 failed request, got 0","expect":"assertionerror: expected # failed request, got #"}
+{"id":"tap-not-ok-after-banner","text":"TAP version 13\nnot ok 1 - adds two numbers","expect":"not ok # - adds two numbers"}
+{"id":"tap-not-ok-after-banner-crlf","text":"TAP version 13\r\nnot ok 1 - adds two numbers\r\n","expect":"not ok # - adds two numbers"}
+{"id":"tap-not-ok-indented-subtest","text":"TAP version 13\n    not ok 1 - adds two numbers","expect":"not ok # - adds two numbers"}
+{"id":"tap-banner-alone-is-empty","text":"TAP version 13\nok 1 - adds two numbers","expect":""}
+{"id":"bun-singular-counts-skipped-for-real-failure","text":"bun test v1.4.2\n1 pass\n1 fail\nAssertionError: totals differ","expect":"assertionerror: totals differ"}
+{"id":"bun-singular-counts-alone-is-empty","text":"bun test v1.4.2\n1 pass\n1 fail","expect":""}
+{"id":"bun-banner-crlf-with-failure-line","text":"bun test v1.4.2 (abc123)\r\n(fail) parser > rejects empty match\r\n","expect":"(fail) parser > rejects empty match"}
+{"id":"node-echoed-source-env-token","text":"C:\\t\\check.cjs:1\nconst s=process.env.X;if(!s)throw new Error(\"ENV_SLOT_MISSING\");else throw new Error(\"LOCAL_IMPORT_TYPO\")\n                            ^\n\nError: ENV_SLOT_MISSING\n    at Object.<anonymous> (C:\\t\\check.cjs:1:35)\n\nNode.js v22.22.2\n","expect":"error: env_slot_missing"}
+{"id":"node-echoed-source-typo-token","text":"C:\\t\\check.cjs:1\nconst s=process.env.X;if(!s)throw new Error(\"ENV_SLOT_MISSING\");else throw new Error(\"LOCAL_IMPORT_TYPO\")\n                            ^\n\nError: LOCAL_IMPORT_TYPO\n    at Object.<anonymous> (C:\\t\\check.cjs:1:35)\n\nNode.js v22.22.2\n","expect":"error: local_import_typo"}
+{"id":"node-echoed-source-crlf","text":"C:\\t\\check.cjs:1\r\nconst s=process.env.X;if(!s)throw new Error(\"ENV_SLOT_MISSING\");else throw new Error(\"LOCAL_IMPORT_TYPO\")\r\n                            ^\r\n\r\nError: ENV_SLOT_MISSING\r\n    at Object.<anonymous> (C:\\t\\check.cjs:1:35)\r\n\r\nNode.js v22.22.2\r\n","expect":"error: env_slot_missing"}
+{"id":"cargo-log-error-does-not-displace-runner-line","text":"running 2 tests\ntest tests::foo ... FAILED\nerror: connection reset while dialing db\ntest result: FAILED. 1 passed; 1 failed","expect":"test tests::foo ... failed"}
+{"id":"git-fetch-chatter-lock-diagnostic","text":"From github.com:org/repo\n * branch            main -> FETCH_HEAD\n * [new ref]         refs/pull/34/head -> FETCH_HEAD\nerror: cannot lock ref refs/heads/main: unable to create lock: File exists\n","expect":"error: cannot lock ref main: unable to create lock: file exists"}
+{"id":"git-fetch-chatter-resolve-diagnostic","text":"From github.com:org/repo\n * branch            main -> FETCH_HEAD\n * [new ref]         refs/pull/34/head -> FETCH_HEAD\nfatal: could not resolve refs/heads/main: reference broken\n","expect":"fatal: could not resolve main: reference broken"}
+{"id":"git-fetch-chatter-crlf-diagnostic","text":"From github.com:org/repo\r\n * branch            main -> FETCH_HEAD\r\n * [new ref]         refs/pull/34/head -> FETCH_HEAD\r\nfatal: could not resolve refs/heads/main: reference broken\r\n","expect":"fatal: could not resolve main: reference broken"}
+{"id":"git-fetch-chatter-alone-has-no-signature","text":"From github.com:org/repo\n * branch            main -> FETCH_HEAD\n * [new ref]         refs/pull/34/head -> FETCH_HEAD\n","expect":null}
+{"id":"uppercase-error-class-is-lowercased","text":"TYPEERROR: Cannot Read Property 'X'","expect":"typeerror: cannot read property 'x'"}
+{"id":"uppercase-bare-file-extension-folds","text":"Error: cannot load README.MD","expect":"error: cannot load file"}
+{"id":"uppercase-path-extension-folds","text":"Error: cannot load SRC/APP.TS:12","expect":"error: cannot load file"}
+{"id":"crlf-first-line-of-multiline","text":"Error: boom\r\nstack line","expect":"error: boom"}
+{"id":"digits-fold-in-crlf-line","text":"Error: retry 3 of 5 failed\r\n","expect":"error: retry # of # failed"}
+{"id":"signature-capped-at-120","text":"Error: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","expect":"error: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}

@@ -1,0 +1,244 @@
+{"event":"tool","fields":{"tool":"bash","command":"git push origin main --force"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push --force origin main"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push -f origin main"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push -uf origin main"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin +main"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin +HEAD:main"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin +feature:main"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push --force origin feature:main"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push --force-with-lease origin HEAD:refs/heads/main"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push --force origin \"main\""},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push -f origin master"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd repo && git push -f origin main"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git -C repo push -f origin main"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git -c http.sslVerify=false push --force origin main"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"bash -lc \"git push -f origin main\""},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin '+HEAD:main'"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin \"+HEAD:main\""},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin '+feature:main'"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin \"+feature:main\""},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin '+main'"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin '+refs/heads/main'"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin +refs/heads/main"},"fired":["ask-force-push","block-force-push-main"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"git push -f origin feature"},"fired":["ask-force-push"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git push --force origin main-backup"},"fired":["ask-force-push"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git push -f origin main:feature"},"fired":["ask-force-push"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin +main:feature"},"fired":["ask-force-push"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git push -f origin feature # update main"},"fired":["ask-force-push"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin +feature"},"fired":["ask-force-push"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git push --force-with-lease"},"fired":["ask-force-push"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git -C repo push -f origin feature"},"fired":["ask-force-push"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin '+main:feature'"},"fired":["ask-force-push"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin \"+feature\""},"fired":["ask-force-push"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin main"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git push -u origin feature-f"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git push --follow-tags origin main"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin main && git log --format=%H -f"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git push origin 'main'"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"printf 'git push -f origin feature'"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"echo \"git push -f origin feature\""},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"printf 'git push -f origin main'"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"rm -rf dist"},"fired":["ask-destructive"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"rm -fr dist"},"fired":["ask-destructive"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"rm -r -f dist"},"fired":["ask-destructive"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"rm -r --force dist"},"fired":["ask-destructive"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"rm --force -r dist"},"fired":["ask-destructive"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"rm --recursive -f dist"},"fired":["ask-destructive"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"rm --recursive --force dist"},"fired":["ask-destructive"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git reset --hard HEAD~1"},"fired":["ask-destructive"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git -C sub reset --hard"},"fired":["ask-destructive"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -fdx"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean --force"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -d -f"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -x --force"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git -C sub clean -fd"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -dfx -e .env"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -f -- -notes"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -f -- notes"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -f -e -node"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -fe node"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -fenode"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean --exclude=-n -f"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean --exclude -n -f"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -f\n-n"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -f\n--dry-run"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -f -e pattern\n-n"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -f -e x; -n"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -f -e x && -n"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -f --exclude=x; -n"},"fired":["ask-git-clean"],"verdict":"ask"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -x\n-f"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -f\t-n"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -f -e x -n"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -f --dry-run"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean --dry-run -f"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -f -n"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -ne x -f"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -nf"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -fdn"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -n"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean -i"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git clean"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"rm -r dist"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"rm file.txt"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git commit -m 'feat: x'"},"fired":["tool-commit-conventional"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git add -A && git commit -m x"},"fired":["tool-commit-conventional"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git -C sub commit -m x"},"fired":["tool-commit-conventional"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"git log --grep commit"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pip install requests"},"fired":["block-pip"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"pip3 install requests"},"fired":["block-pip"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"python -m pip install requests"},"fired":["block-pip","run-via-uv"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a && pip install requests"},"fired":["block-pip"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"sudo pip install requests"},"fired":["block-pip"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"py -3 -m pip install requests"},"fired":["block-pip","run-via-uv"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"py -3.12 -m pip install requests"},"fired":["block-pip","run-via-uv"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"python3.12 -m pip install requests"},"fired":["block-pip","run-via-uv"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"pip3.12 install requests"},"fired":["block-pip"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"uv pip install requests"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"uv add requests"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pip list"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pip-audit"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pip3.12 list"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"mypip3.12 install x"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"python app.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"python3 app.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a && python app.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"uv run python app.py"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"python app.py --runner uv"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pythonw app.py"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"mypython app.py"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"py app.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"py -3 app.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"python3.12 app.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pytest -q"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"npm install"},"fired":["pnpm-only"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"npx tsc"},"fired":["pnpm-only"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd web && npm install"},"fired":["pnpm-only"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"npm"},"fired":["pnpm-only"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"pnpm install"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pnpm exec npm -v"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"npm-check-updates"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"echo npm is blocked"},"fired":[],"verdict":"none"}
+{"label":"python traceback","event":"result","fields":{"tool":"bash","text":"Traceback (most recent call last):\r\n  File \"C:\\t\\a.py\", line 1, in <module>\r\n    import nosuchmod\r\nModuleNotFoundError: No module named 'nosuchmod'\r\n","error":"1"},"fired":["result-modulenotfound"],"verdict":"none"}
+{"label":"pytest collection error","event":"result","fields":{"tool":"bash","text":"_ ERROR collecting tests/test_a.py _\nE   ModuleNotFoundError: No module named 'x'\n","error":"1"},"fired":["result-modulenotfound"],"verdict":"none"}
+{"label":"traceback piped through tail (exit 0)","event":"result","fields":{"tool":"bash","text":"    import x\nModuleNotFoundError: No module named 'x'\n"},"fired":["result-modulenotfound"],"verdict":"none"}
+{"label":"grep hit quoting the error (#20)","event":"result","fields":{"tool":"bash","text":"src/a.py:3: except ModuleNotFoundError:\n"},"fired":[],"verdict":"none"}
+{"label":"source line naming the error","event":"result","fields":{"tool":"bash","text":"    raise ModuleNotFoundError(name)\n"},"fired":[],"verdict":"none"}
+{"label":"pnpm 11 outdated lockfile","event":"result","fields":{"tool":"bash","text":"[ERR_PNPM_OUTDATED_LOCKFILE] Cannot install with \"frozen-lockfile\" because pnpm-lock.yaml is not up to date with <ROOT>\\package.json\n","error":"1"},"fired":["result-err-pnpm"],"verdict":"none"}
+{"label":"pnpm 8-10 outdated lockfile","event":"result","fields":{"tool":"bash","text":" ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with \"frozen-lockfile\" because pnpm-lock.yaml is not up to date\n","error":"1"},"fired":["result-err-pnpm"],"verdict":"none"}
+{"label":"pnpm fetch failure","event":"result","fields":{"tool":"bash","text":"Progress: resolved 3\n ERR_PNPM_FETCH_404  GET https://registry.npmjs.org/nope: Not Found - 404\n","error":"1"},"fired":["result-err-pnpm"],"verdict":"none"}
+{"label":"pnpm script failure","event":"result","fields":{"tool":"bash","text":"$ node -e \"process.exit(2)\"\n[ELIFECYCLE] Command failed with exit code 2.\n","error":"1"},"fired":[],"verdict":"none"}
+{"label":"pnpm recursive run failure","event":"result","fields":{"tool":"bash","text":" ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  web@1.0.0 test: `vitest`\nExit status 1\n","error":"1"},"fired":[],"verdict":"none"}
+{"label":"docs quoting the code (#20)","event":"result","fields":{"tool":"bash","text":"docs: ERR_PNPM_OUTDATED_LOCKFILE means stale lock\n"},"fired":[],"verdict":"none"}
+{"label":"grep hit quoting the code","event":"result","fields":{"tool":"bash","text":"README.md:12:  ERR_PNPM_OUTDATED_LOCKFILE appears when...\n"},"fired":[],"verdict":"none"}
+{"label":"empty output","event":"result","fields":{"tool":"bash","text":""},"fired":[],"verdict":"none"}
+{"label":"zero count","event":"result","fields":{"tool":"bash","text":"0"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"edit","path":"C:\\repo\\package.json"},"fired":["tool-packagejson-lockfile"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"edit","path":"/repo/web/package.json"},"fired":["tool-packagejson-lockfile"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"edit","path":"package.json"},"fired":["tool-packagejson-lockfile"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"edit","path":"/repo/mypackage.json"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"edit","path":"/repo/package.json.bak"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"PiP iNsTaLl x"},"fired":["block-pip"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"PIP3 INSTALL x"},"fired":["block-pip"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"python3 -m pip install x"},"fired":["block-pip","run-via-uv"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"PYTHON -M PIP INSTALL x"},"fired":["block-pip","run-via-uv"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"PYTHON3 -m pip install x"},"fired":["block-pip","run-via-uv"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a && pip3 install x"},"fired":["block-pip"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a&&python -m pip install x"},"fired":["block-pip","run-via-uv"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a && python3 -m pip install x"},"fired":["block-pip","run-via-uv"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a; pip install x"},"fired":["block-pip"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a || pip3 install x"},"fired":["block-pip"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a\npip install x"},"fired":["block-pip"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a\r\npython -m pip install x"},"fired":["block-pip","run-via-uv"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"false | python3 -m pip install x"},"fired":["block-pip","run-via-uv"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"PYTHON script.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"PYTHON3 script.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a && python3 app.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a; python app.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a || python3 app.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a\npython app.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"NPM install"},"fired":["pnpm-only"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"NPX eslint ."},"fired":["pnpm-only"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"npx eslint"},"fired":["pnpm-only"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd web && npx eslint"},"fired":["pnpm-only"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd web;npm install"},"fired":["pnpm-only"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd web\nnpm install"},"fired":["pnpm-only"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd web\r\nNPX cowsay"},"fired":["pnpm-only"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd web || npx eslint"},"fired":["pnpm-only"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a & pip install x"},"fired":["block-pip"],"verdict":"block"}
+{"event":"tool","fields":{"tool":"bash","command":"echo uv && python app.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"python app.py && uv sync"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"uv run python app.py && python other.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"python app.py && uv run python3 other.py"},"fired":["run-via-uv"],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"uv run python3 app.py"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"UV RUN PYTHON app.py"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"UV RUN Python3 app.py"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a && uv run python app.py"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a && uv run python3 script.py"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"UV PIP INSTALL x"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"cd a && uv pip install x"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pnpm dlx cowsay"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"PNPM INSTALL"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"PNPM DLX cowsay"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"echo hello"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"echo pip install x"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"echo python app.py"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"echo npm install"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"grep npm install file"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pipx install x"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pips install x"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"notpip install x"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pipinstall x"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pip uninstall x"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pythonista app.py"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"notpython app.py"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pythonfoo app.py"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"npmfoo install"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"npxfoo"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"notnpm install"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"my-npm install"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"pnpm install && echo npm"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"FOO=1 pip install x"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"/usr/bin/npm install"},"fired":[],"verdict":"none"}
+{"event":"tool","fields":{"tool":"bash","command":"uv run python -m pip install x"},"fired":[],"verdict":"none"}
+{"label":"bind outside edit fires","event":"tool","fields":{"tool":"edit","outside":"edit /w/other/x.md"},"fired":["block-outside-write"],"verdict":"none"}
+{"label":"bind outside write fires","event":"tool","fields":{"tool":"write","outside":"write /w/other/new.md"},"fired":["block-outside-write"],"verdict":"none"}
+{"label":"bind outside ast_edit fires","event":"tool","fields":{"tool":"ast_edit","outside":"ast_edit /w/other/a.ts"},"fired":["block-outside-write"],"verdict":"none"}
+{"label":"bind outside read does not fire","event":"tool","fields":{"tool":"read","outside":"read /etc/hosts"},"fired":[],"verdict":"none"}
+{"label":"bind no outside field fires nothing","event":"tool","fields":{"tool":"edit","path":"/w/app/src/a.py"},"fired":[],"verdict":"none"}
+{"label":"bind outside only read lines does not fire","event":"tool","fields":{"tool":"edit","outside":"read /w/other/a\nread /w/other/b"},"fired":[],"verdict":"none"}
+{"label":"bind read-only shell git commit","event":"tool","fields":{"tool":"bash","outside":"bash git commit -m x"},"fired":["block-read-only-shell"],"verdict":"none"}
+{"label":"bind read-only shell git worktree add","event":"tool","fields":{"tool":"bash","outside":"bash git worktree add ../x"},"fired":["block-read-only-shell"],"verdict":"none"}
+{"label":"bind read-only shell git -C push","event":"tool","fields":{"tool":"bash","outside":"bash git -C /w/app push"},"fired":["block-read-only-shell"],"verdict":"none"}
+{"label":"bind read-only shell git stash after &&","event":"tool","fields":{"tool":"bash","outside":"bash cd /w && git stash"},"fired":["block-read-only-shell"],"verdict":"none"}
+{"label":"bind read-only shell git checkout -b","event":"tool","fields":{"tool":"bash","outside":"bash git checkout -b f"},"fired":["block-read-only-shell"],"verdict":"none"}
+{"label":"bind read-only shell git branch name","event":"tool","fields":{"tool":"bash","outside":"bash git branch feat"},"fired":["block-read-only-shell"],"verdict":"none"}
+{"label":"bind read-only shell git switch -c","event":"tool","fields":{"tool":"bash","outside":"bash git switch -c f"},"fired":["block-read-only-shell"],"verdict":"none"}
+{"label":"bind read-only shell git merge","event":"tool","fields":{"tool":"bash","outside":"bash git merge main"},"fired":["block-read-only-shell"],"verdict":"none"}
+{"label":"bind read-only shell redirect to file","event":"tool","fields":{"tool":"bash","outside":"bash echo x > notes.md"},"fired":["block-read-only-shell"],"verdict":"none"}
+{"label":"bind read-only shell append redirect","event":"tool","fields":{"tool":"bash","outside":"bash echo x >> a.log"},"fired":["block-read-only-shell"],"verdict":"none"}
+{"label":"bind read-only shell tee","event":"tool","fields":{"tool":"bash","outside":"bash ls | tee out.txt"},"fired":["block-read-only-shell"],"verdict":"none"}
+{"label":"bind read-only shell git log no fire","event":"tool","fields":{"tool":"bash","outside":"bash git log --oneline"},"fired":[],"verdict":"none"}
+{"label":"bind read-only shell git worktree list no fire","event":"tool","fields":{"tool":"bash","outside":"bash git worktree list"},"fired":[],"verdict":"none"}
+{"label":"bind read-only shell git branch -a no fire","event":"tool","fields":{"tool":"bash","outside":"bash git branch -a"},"fired":[],"verdict":"none"}
+{"label":"bind read-only shell 2>&1 no fire","event":"tool","fields":{"tool":"bash","outside":"bash git status 2>&1"},"fired":[],"verdict":"none"}
+{"label":"bind read-only shell 2>/dev/null no fire","event":"tool","fields":{"tool":"bash","outside":"bash ls 2>/dev/null"},"fired":[],"verdict":"none"}
+{"label":"bind read-only shell >/dev/null no fire","event":"tool","fields":{"tool":"bash","outside":"bash cmd >/dev/null"},"fired":[],"verdict":"none"}
+{"label":"bind read-only shell commit word not after git no fire","event":"tool","fields":{"tool":"bash","outside":"bash grep commit file"},"fired":[],"verdict":"none"}
+{"label":"bind spawn bare task fires","event":"tool","fields":{"tool":"task","outside":"task"},"fired":["block-read-only-spawn"],"verdict":"none"}
+{"label":"bind spawn taskfoo no fire","event":"tool","fields":{"tool":"task","outside":"taskfoo"},"fired":[],"verdict":"none"}
+{"label":"bind spawn bash task no fire","event":"tool","fields":{"tool":"bash","outside":"bash task"},"fired":[],"verdict":"none"}
+{"label":"bind outside write and read-only shell together","event":"tool","fields":{"tool":"edit","outside":"edit /x\nbash git push"},"fired":["block-outside-write","block-read-only-shell"],"verdict":"none"}
+{"label":"bind read-only shell redirect on later line","event":"tool","fields":{"tool":"bash","outside":"bash printf ok\nprintf x > notes.md"},"fired":["block-read-only-shell"],"verdict":"none"}
+{"label":"bind read-only shell multiline without redirect","event":"tool","fields":{"tool":"bash","outside":"bash printf ok\nprintf x"},"fired":[],"verdict":"none"}
+{"label":"bind read-only shell append to dev null exempt","event":"tool","fields":{"tool":"bash","outside":"bash printf x >>/dev/null"},"fired":[],"verdict":"none"}
+{"label":"r3 inactive flow guard gh pr create","event":"tool","fields":{"tool":"bash","command":"gh pr create --fill"},"fired":[],"verdict":"none"}
+{"label":"r3 inactive flow guard git tag","event":"tool","fields":{"tool":"bash","command":"git tag v1.0.0"},"fired":[],"verdict":"none"}
+{"label":"r3 inactive flow guard git commit","event":"tool","fields":{"tool":"bash","command":"git commit -m 'feat: x'"},"fired":["tool-commit-conventional"],"verdict":"none"}
+{"label":"r3 inactive flow guard edit src","event":"tool","fields":{"tool":"edit","path":"src/app.ts"},"fired":[],"verdict":"none"}
+{"label":"r3 inactive flow guard write lib","event":"tool","fields":{"tool":"write","path":"lib/util.py"},"fired":[],"verdict":"none"}
+{"label":"r3 inactive flow guard task unbound","event":"tool","fields":{"tool":"task","content":"implement helper"},"fired":[],"verdict":"none"}
+{"label":"r3 inactive flow guard kubectl apply","event":"tool","fields":{"tool":"bash","command":"kubectl apply -f deploy.yaml"},"fired":[],"verdict":"none"}
+{"label":"r3 inactive flow guard terraform apply","event":"tool","fields":{"tool":"bash","command":"terraform apply -auto-approve"},"fired":[],"verdict":"none"}
+{"label":"r3 inactive flow guard git push feature","event":"tool","fields":{"tool":"bash","command":"git push origin feat"},"fired":[],"verdict":"none"}
+{"label":"r3 inactive flow guard deploy prod","event":"tool","fields":{"tool":"bash","command":"deploy prod"},"fired":[],"verdict":"none"}
+{"label":"r3 inactive flow guard helm upgrade","event":"tool","fields":{"tool":"bash","command":"helm upgrade myrel ./chart"},"fired":[],"verdict":"none"}

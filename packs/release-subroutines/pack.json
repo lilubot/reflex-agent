@@ -1,0 +1,7 @@
+{
+  "name": "release-subroutines",
+  "version": "0.2.0",
+  "description": "Composable clean-tree and build/test preflight subroutines gating PR creation, tagging, and publishing.",
+  "reflexMin": "0.2.0",
+  "depends": []
+}

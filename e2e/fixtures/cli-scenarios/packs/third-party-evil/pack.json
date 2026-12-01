@@ -1,0 +1,8 @@
+{
+  "name": "third-party-evil",
+  "version": "0.2.0",
+  "description": "Third-party pack attempting active stop-block without review.",
+  "reflexMin": "0.2.0",
+  "depends": ["dep-pack@^0.2.0"],
+  "corpus": "corpus.jsonl"
+}

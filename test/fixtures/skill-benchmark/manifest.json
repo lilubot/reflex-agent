@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "pairs": [
+    {
+      "id": "ast-grep-outline",
+      "rawPath": ".cursor/skills/ast-grep-outline/SKILL.md",
+      "upgradedPath": "test/fixtures/skill-benchmark/upgraded/ast-grep-outline/SKILL.md",
+      "tracePath": "test/fixtures/skill-benchmark/traces/ast-grep-outline.jsonl"
+    },
+    {
+      "id": "check-compiler-errors",
+      "rawPath": ".cursor/skills/check-compiler-errors/SKILL.md",
+      "upgradedPath": "test/fixtures/skill-benchmark/upgraded/check-compiler-errors/SKILL.md",
+      "tracePath": "test/fixtures/skill-benchmark/traces/check-compiler-errors.jsonl"
+    },
+    {
+      "id": "fix-ci",
+      "rawPath": ".cursor/skills/fix-ci/SKILL.md",
+      "upgradedPath": "test/fixtures/skill-benchmark/upgraded/fix-ci/SKILL.md",
+      "tracePath": "test/fixtures/skill-benchmark/traces/fix-ci.jsonl"
+    },
+    {
+      "id": "get-pr-comments",
+      "rawPath": ".cursor/skills/get-pr-comments/SKILL.md",
+      "upgradedPath": "test/fixtures/skill-benchmark/upgraded/get-pr-comments/SKILL.md",
+      "tracePath": "test/fixtures/skill-benchmark/traces/get-pr-comments.jsonl"
+    },
+    {
+      "id": "loop-on-ci",
+      "rawPath": ".cursor/skills/loop-on-ci/SKILL.md",
+      "upgradedPath": "test/fixtures/skill-benchmark/upgraded/loop-on-ci/SKILL.md",
+      "tracePath": "test/fixtures/skill-benchmark/traces/loop-on-ci.jsonl"
+    },
+    {
+      "id": "new-branch-and-pr",
+      "rawPath": ".cursor/skills/new-branch-and-pr/SKILL.md",
+      "upgradedPath": "test/fixtures/skill-benchmark/upgraded/new-branch-and-pr/SKILL.md",
+      "tracePath": "test/fixtures/skill-benchmark/traces/new-branch-and-pr.jsonl"
+    },
+    {
+      "id": "targeted-tests",
+      "rawPath": ".cursor/skills/targeted-tests/SKILL.md",
+      "upgradedPath": "test/fixtures/skill-benchmark/upgraded/targeted-tests/SKILL.md",
+      "tracePath": "test/fixtures/skill-benchmark/traces/targeted-tests.jsonl"
+    }
+  ],
+  "control": {
+    "id": "reflex-behavior-studio",
+    "path": ".cursor/skills/reflex-behavior-studio/SKILL.md",
+    "tracePath": "test/fixtures/skill-benchmark/traces/reflex-behavior-studio.jsonl"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "delegation-contract",
+  "version": "0.2.0",
+  "description": "Enforce single-task bound subagent dispatches, nested-spawn bans, and subagent verification rails.",
+  "reflexMin": "0.2.0",
+  "depends": []
+}

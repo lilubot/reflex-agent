@@ -1,0 +1,7 @@
+{
+  "name": "ttl-checkpoint",
+  "version": "0.2.0",
+  "description": "TTL-bounded approval checkpoint gating deployment commands until confirmed within the turn window.",
+  "reflexMin": "0.2.0",
+  "depends": []
+}

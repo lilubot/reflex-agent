@@ -1,0 +1,11 @@
+export { parseReflex, harnessProblem, machinePathProblem, VALID_ROLE_ID } from "./parse.ts";
+export { parseBinding, parseSubagentBinding, outsideOf } from "./bind.ts";
+export type { FlowBindingRef, SubagentBinding } from "../types.ts";
+export { loadReflexes } from "./load.ts";
+export { evaluate, resultRules, isHeldOut, joinTail, whenMetadataHolds } from "./evaluate.ts";
+export { projectKey, sha256, learnedDirOf } from "./project.ts";
+export { parseProfiles, loadProfiles, packNameOf, activeProfileFor, filterReflexesByProfile, filterFlowsByProfile } from "./profile.ts";
+export { REFLEX_VERSION, parseSemver, compareSemver, satisfiesRange, parsePackManifest, validatePackDependencies } from "./pack-manifest.ts";
+export type { Semver } from "./pack-manifest.ts";
+export { parseFlow, inspectFlow, flowReport, checkFlow, checkFlowInventory, isFlowFile, currentStep, factBlock, stripFactTrailers, TOOK_TRAILER, matcherHits, stepActHits, FLOW_DEFAULT_FIELD, instantiateFlow } from "./flow.ts";
+export type { FlowCheck, FlowCheckError } from "./flow.ts";

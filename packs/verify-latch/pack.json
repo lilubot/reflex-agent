@@ -1,0 +1,7 @@
+{
+  "name": "verify-latch",
+  "version": "0.2.0",
+  "description": "Verification latch arming on code edits and blocking commits, pushes, tags, or publishes until tests pass.",
+  "reflexMin": "0.2.0",
+  "depends": []
+}

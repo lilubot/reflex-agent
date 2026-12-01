@@ -1,0 +1,101 @@
+# Reflex (`llms.txt`) — Agent Quick Reference (v0.2.0)
+
+Reflex enforces declarative guardrails and step-gated workflows for coding agents (`claude-code`, `codex`, `pi`, `omp`). Every rule or flow is a data-only `.md` file; the zero-dependency Node/TypeScript runtime is the only code. Project files (`.reflex/*.md`, `.reflex/profiles.json`) are hash-trusted in `<home>/trust.json` (`REFLEX_HOME` or `~/.reflex`). User (`<home>/*.md`), pack (`<home>/packs/<name>/*.md`), and harness (`<home>/learned/_harness/*.md`) scopes are auto-trusted; third-party packs installed with `reflex add` are forced to `state: shadow`.
+
+## Non-Interactive Setup & Self-Test (Exit: 0=ok, 1=check/runtime fail, 2=usage error)
+
+```sh
+reflex init --host auto --dry-run --json      # preview hook/extension changes
+reflex init --host auto --yes --json          # install for detected hosts
+reflex trust . --yes --json                   # approve .reflex/*.md & profiles.json hashes
+reflex check . --json                         # validate rules/flows/profiles (uses REFLEX_HOME env; no --home flag)
+reflex trace --event tool --tool bash --command "npm install" --dir . --json
+reflex trace --event tool --tool bash --command "npm --version" --dir . --json
+```
+
+All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, exitCode, errors: [{ code, file, line, message, hint }] }`). Mutating commands (`init`, `trust`, `pause`, `resume`, `add`, `pack remove`, `learn`, `review`, `global`, `tune`) support `--dry-run` and `--yes` (`compile` is non-interactive with `--dry-run`).
+
+## Exact Grammar v1.1 & Schema Reference
+
+- **Reflex frontmatter keys** (`---` fenced, 1 `key: value` per line, CRLF-safe, no lists/duplicates):
+  `on` (`prompt|tool|result|stop`, req), `match` (FlowMatcher | `llm:"..."`, req), `unless` (FlowMatcher, no `llm:`), `do` (`inject|block|ask`, req; `block`/`ask` forbidden on `result`), `state` (`active|shadow`, default `active`), `when` (comma-AND clauses), `once` (`turn|session`, req `session` for `on: stop` + `do: block`), `match-regex` (with `llm:` only), `forecast` (JSON, with `do: inject` only), `lifecycle` (runtime UUIDv4). Precedence: `block` > `ask` > `inject`.
+- **Event `MATCH_FIELDS`** (default when `<field>~` omitted: `prompt->text`, `tool->command`, `result->text`, `stop->text`):
+  `prompt`: `text` | `tool`: `command`, `content`, `outside`, `path`, `tool` | `result`: `text`, `tool` | `stop`: `session_tools`, `text`, `tool_calls`, `tools`.
+- **Grammar v1.1 matchers** (regexes are case-insensitive, no `m` flag, `<=300` chars; `cmd`, `path_glob:`, `args.` are `on: tool` only):
+  - `cmd "git push -f|--force"` — argv-aware shell parser (strips env vars, `cd`, wrappers `env`/`sudo`/`rtk`, `sh -c`, normalizes `.exe`/`.cmd`)
+  - `path_glob:src/**/*.ts` — case-insensitive glob (`*`, `**`, `?`, `[...]`) against `Signal.paths` / `path`
+  - `args.<dotpath>~<regex>` — structured JSON arg lookup (`Object.hasOwn`, 1–16 segments)
+  - Combinators: `,` (AND) binds tighter than `|` (OR across branches with explicit `field~`, `cmd `, `path_glob:`, `args.` prefixes)
+- **`when:` clauses** (comma-AND): `has:<rel-path>`, `remote~<regex>`, `failed` (`on: result` only), `sub` (`tool|result` or lightweight `start: tool|result` `terminal: done` flows), `flow:<scope>/<id>[#<step>]`, `!flow:<scope>/<id>[#<step>]` (reflexes only), `kind:<role>`, `model~<regex>`, `env:<name>`.
+- **Flow v1** (`flow: 1`, `start: prompt|tool|result <FlowMatcher> | parent`, optional `params:`, `key: thread|task`, `ttl: <N><s|m|h|t>`, `state:`, `when:`, `lifecycle:`):
+  - `## facts` (optional `from:`, `shared:`, `<fact>: <v1> | <v2>`, `?` = unknown)
+  - `## <step>` (`when:` req; `act:`/`read:` + `sets:` or `ok:`/`fail:` `[cond] => fact=val`, optional `unless:`, `source:`, `force:`, `recap:`, `silent: true`; OR `terminal: done|wait|user` + `owner:`; OR `run: <scope>/<id>[(k=v)]`). `## never` (`<step> when <guard>`). Static verifier `E1`–`E7`.
+- **`profiles.json`** (`<home>/profiles.json` or hash-trusted `.reflex/profiles.json`): `{ "kinds": { "<role>": { "write": "none" | ["~/..."|"/..."], "packs": ["<name>"], "flows": ["<scope>/<id>"] } } }`.
+- **`pack.json`** (`<home>/packs/<name>/pack.json`): `{ "name", "version", "description"?, "reflexMin"?, "depends"?: ["<name>@<range>"], "pairsWithSkill"?, "corpus"? }`.
+
+## 5 Canonical Templates
+
+```markdown
+---
+on: tool
+match: cmd "npm" | cmd "npx"
+unless: cmd "npm --version"
+do: block
+when: has:package.json
+---
+Use `pnpm` or `pnpm dlx` in this repository.
+```
+
+```markdown
+---
+on: tool
+match: tool~^(?:edit|write)$,path_glob:migrations/**
+do: ask
+---
+Confirm schema migration edit before writing.
+```
+
+```markdown
+---
+on: stop
+match: tools~^(?![\s\S]*\bbun\s+test\b)[\s\S]*\bsrc/
+do: block
+once: session
+---
+Run `bun test` before claiming completion.
+```
+
+```markdown
+---
+on: result
+match: text~(?:^|\n)ModuleNotFoundError:
+when: failed
+do: inject
+---
+Missing Python dependency; run `uv sync` and retry.
+```
+
+```markdown
+---
+flow: 1
+start: tool tool~^(?:edit|write)$,path_glob:src/**
+---
+## facts
+verified: yes | stale
+## verified
+when: verified=yes
+terminal: done
+Verification passed.
+## verify
+when: verified=?|stale
+act: cmd "bun test" | cmd "pnpm check"
+ok: => verified=yes
+fail: => verified=stale
+Run `bun test` or `pnpm check` and confirm it passes.
+```
+
+## CLI Workflows & Index
+
+- Compile & graph: `reflex compile SKILL.md --deterministic --dry-run --json`, `reflex flow graph .reflex/flow.md --json`, `reflex tune --offline --dry-run --json`
+- Packs: `reflex add <builtin|github:owner/repo[@ref]> --dry-run --json`, `reflex pack list|verify|remove --json`
+- Docs & schemas: [`README.md`](README.md) | [`docs/SPEC.md`](docs/SPEC.md) | [`skills/reflex/SKILL.md`](skills/reflex/SKILL.md) | [`skills/reflex-behavior-studio/SKILL.md`](skills/reflex-behavior-studio/SKILL.md) | [`packs/`](packs/) | [`schemas/pack.schema.json`](schemas/pack.schema.json) | [`schemas/profiles.schema.json`](schemas/profiles.schema.json) | [`schemas/evidence-v1.schema.json`](schemas/evidence-v1.schema.json)

@@ -1,0 +1,33 @@
+{"text":"body\nFACT ci=green\nmore\nFACT pr=open\nFACT ci=red\n\n","result":{"facts":{"pr":"open","ci":"red"}}}
+{"text":"PR body quotes:\nFACT ci=green\nend of body","result":null}
+{"text":"FACT ci=green\nFACT ci=red","result":{"invalid":"fact \"ci\" repeated"}}
+{"text":"out\r\nFACT a=b\r\n","result":{"facts":{"a":"b"}}}
+{"text":"out\nFACT a=b\nFACT @seq=42\n","result":{"facts":{"a":"b"},"seq":42}}
+{"text":"FACT @seq=7\nFACT a=b","result":{"facts":{"a":"b"},"seq":7}}
+{"text":"FACT a=b\nFACT @seq=0","result":{"facts":{"a":"b"},"seq":0}}
+{"text":"out\nFACT @seq=3\n","result":null}
+{"text":"FACT a=b\nFACT @seq=01","result":{"invalid":"bad @seq"}}
+{"text":"FACT a=b\nFACT @seq=1000000000000000","result":{"invalid":"bad @seq"}}
+{"text":"FACT @seq=1\nFACT a=b\nFACT @seq=2","result":{"invalid":"fact \"@seq\" repeated"}}
+{"text":"FACT a=b\nFACT @Seq=2","result":{"invalid":"reserved FACT line is not @seq"}}
+{"text":"FACT @seq=4.0\nFACT stage=done","result":{"invalid":"bad @seq"}}
+{"text":"FACT stage=done\nFACT @seq","result":{"invalid":"bad @seq"}}
+{"text":"FACT stage=done\nFACT @seq=7 ","result":{"facts":{"stage":"done"},"seq":7}}
+{"text":"FACT stage=done\nFACT @seq=-3","result":{"invalid":"bad @seq"}}
+{"text":"FACT @note=x\nFACT stage=done","result":{"invalid":"reserved FACT line is not @seq"}}
+{"text":"FACT constructor=x","result":{"facts":{"constructor":"x"}}}
+{"text":"FACT constructor=x\nFACT tostring=y","result":{"facts":{"tostring":"y","constructor":"x"}}}
+{"text":"FACT k=vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv","result":{"facts":{"k":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"}}}
+{"text":"FACT k=vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv","result":null}
+{"text":"FACT nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn=x","result":{"facts":{"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn":"x"}}}
+{"text":"FACT nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn=x","result":null}
+{"text":"FACT Stage=done","result":null}
+{"text":"FACT stage=do ne","result":null}
+{"text":"FACT a=١","result":null}
+{"text":"FACT a=b ","result":{"facts":{"a":"b"}}}
+{"text":"﻿FACT a=b","result":{"facts":{"a":"b"}}}
+{"text":"FACT a=b","result":null}
+{"text":"FACT a=b\u001f","result":null}
+{"text":"FACT a=b\nFACT @seq=١","result":{"invalid":"bad @seq"}}
+{"text":"FACT x=1\n \nFACT y=2","result":{"facts":{"y":"2"}}}
+{"text":"FACT x=yes\n\napplication diagnostic\n\nWall time: 1.25 seconds\n\n[Some lines truncated to 768 bytes. Use local://7.log:raw:2-2 to read line 2 whole]","result":null}

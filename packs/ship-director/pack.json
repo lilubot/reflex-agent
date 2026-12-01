@@ -1,0 +1,11 @@
+{
+  "name": "ship-director",
+  "version": "0.2.0",
+  "description": "Director flow orchestrating TDD, TTL-bounded typecheck/lint checkpoint, preflight, and safe shipping.",
+  "reflexMin": "0.2.0",
+  "depends": [
+    "tdd-rail@^0.2.0",
+    "release-subroutines@^0.2.0"
+  ],
+  "pairsWithSkill": "reflex-behavior-studio"
+}

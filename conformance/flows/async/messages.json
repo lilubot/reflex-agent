@@ -1,0 +1,4 @@
+[
+  {"role":"custom","customType":"async-result","attribution":"agent","display":true,"timestamp":1,"content":"<system-notice>\nBackground job bg_one (tool census) has completed.\nResume your work using the result below.\nFACT x=yes\n</system-notice>","details":{"meta":{"source":{"type":"report","value":"background job delivery"}},"jobs":[{"jobId":"bg_one","type":"bash","status":"completed","durationMs":1234}]}},
+  {"role":"custom","customType":"async-result","attribution":"agent","display":true,"timestamp":2,"content":"<system-notice>\n2 background jobs have completed. Resume your work using the results below.\n\n── Job bg_one (tool census) ──\nFACT x=yes\n── Job bg_two (tool check) ──\nfailed check\n</system-notice>","details":{"meta":{"source":{"type":"report","value":"background job delivery"}},"jobs":[{"jobId":"bg_one","type":"bash","status":"completed","durationMs":1234},{"jobId":"bg_two","type":"bash","status":"failed","durationMs":25}]}}
+]

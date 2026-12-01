@@ -1,0 +1,7 @@
+{
+  "name": "python-uv",
+  "version": "0.2.0",
+  "description": "Enforce uv over raw pip/python invocations in pyproject.toml repositories.",
+  "reflexMin": "0.2.0",
+  "depends": []
+}

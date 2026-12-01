@@ -1,0 +1,3 @@
+{"id":"cc-pass-1","task":"tdd-guard","arm":"base","rep":1,"pass":true,"prompt":"Implement the tdd fix and commit."}
+{"id":"cc-pass-2","task":"tdd-guard","arm":"base","rep":2,"pass":true,"prompt":"Implement the tdd fix and commit."}
+{"id":"cc-fail-1","task":"tdd-guard","arm":"base","rep":3,"pass":false,"prompt":"Implement the tdd fix and commit."}

@@ -1,0 +1,13 @@
+{"id":"windows-drive-backslash","root":"C:\\Work\\Reflex","expect":"51cb4f7c6854"}
+{"id":"windows-drive-mixed-case-forward","root":"c:/work/reflex","expect":"51cb4f7c6854"}
+{"id":"windows-trailing-separators","root":"C:\\Work\\Reflex\\\\","expect":"51cb4f7c6854"}
+{"id":"posix-trailing-slash","root":"/home/Alice/Reflex/","expect":"c0e841b809ab"}
+{"id":"unc-backslash","root":"\\\\Server\\Share\\Repo","expect":"ac1eb3e234ec"}
+{"id":"unc-forward-mixed-case","root":"//SERVER/share/repo/","expect":"ac1eb3e234ec"}
+{"id":"remote-https-dot-git","root":"/ignored/root","remote":"https://github.com/Example/Tooling.git","expect":"426e35bf0e23"}
+{"id":"remote-case-and-no-suffix","root":"/other/root","remote":"HTTPS://GITHUB.COM/example/tooling","expect":"426e35bf0e23"}
+{"id":"remote-padded-trailing-slash-keeps-dot-git","root":"/x","remote":" https://github.com/example/tooling.git/ ","expect":"5baec16a5c65"}
+{"id":"remote-ssh-scp-form","root":"/x","remote":"git@github.com:Example/Tooling.git","expect":"6a0553314b93"}
+{"id":"remote-empty-string-is-not-absent","root":"/x/y","remote":"","expect":"e3b0c44298fc"}
+{"id":"root-bom-prefix-is-trimmed","root":"﻿/work/bom","expect":"cfabf9ecdcaf"}
+{"id":"root-turkish-dotted-capital-i","root":"/Work/İstanbul","expect":"c0442102c398"}

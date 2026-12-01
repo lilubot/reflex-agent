@@ -1,0 +1,7 @@
+{
+  "name": "dep-pack",
+  "version": "0.2.0",
+  "description": "Base dependency pack for Reflex E2E supply-chain verification.",
+  "reflexMin": "0.2.0",
+  "depends": []
+}

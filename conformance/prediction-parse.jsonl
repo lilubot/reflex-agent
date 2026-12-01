@@ -1,0 +1,14 @@
+{"id":"llm-json-escapes","match":"llm:\"A \\\"quoted\\\" permission failure\"","expect":{"kind":"llm","predicate":"A \"quoted\" permission failure"}}
+{"id":"llm-trailing-token","match":"llm:\"failure\" extra","error":true}
+{"id":"llm-single-quote-rejected","match":"llm:'failure'","error":true}
+{"id":"llm-whitespace-rejected","match":"llm:\"   \"","error":true}
+{"id":"llm-control-rejected","match":"llm:\"a\\nb\"","error":true}
+{"id":"llm-prefilter","match":"llm:\"A permission failure\"","prefilter":"text~permission|denied","expect":{"kind":"llm","predicate":"A permission failure","prefilter":"permission|denied"}}
+{"id":"regex-prefilter-rejected","match":"text~failure","prefilter":"text~failure","error":true}
+{"id":"llm-prefilter-llm-rejected","match":"llm:\"failure\"","prefilter":"llm:\"failure\"","error":true}
+{"id":"forecast-block-key-rejected","match":"command~bad","action":"block","forecast":{"flow":"pack/recovery","step":"repair","min_samples":20,"failure_cost_usd":1,"min_value_usd":0},"error":true}
+{"id":"forecast-extra-key-rejected","match":"text~failure","forecast":{"flow":"pack/recovery","step":"repair","min_samples":20,"failure_cost_usd":1,"min_value_usd":0,"extra":true},"error":true}
+{"id":"llm-json-nonstring-rejected","match":"llm:123","error":true}
+{"id":"llm-unclosed-quote-rejected","match":"llm:\"failure","error":true}
+{"id":"llm-json-object-rejected","match":"llm:{\"predicate\":\"failure\"}","error":true}
+{"id":"llm-legacy-escaped-prefix","match":"llm\\:failure","expect":{"kind":"regex"}}

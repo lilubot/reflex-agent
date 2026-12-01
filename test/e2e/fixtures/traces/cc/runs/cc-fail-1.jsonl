@@ -1,0 +1,3 @@
+{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"git commit -m \"fix: untested\""}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"[main deadbeef] fix: untested","is_error":false}]}}
+{"type":"system","subtype":"hook_response","hook_event":"Stop","output":"{}"}

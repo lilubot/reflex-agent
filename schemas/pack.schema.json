@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://reflex.dev/schemas/pack.schema.json",
+  "title": "Reflex Pack Manifest",
+  "description": "Schema for <home>/packs/<name>/pack.json manifests (SPEC §7.2).",
+  "$comment": "Runtime parser (parsePackManifest / validatePackDependencies) additionally enforces duplicate-key rejection (parseStrictJSON), 64 KiB regular-file cap, directory name matching (name === dirName), safe-integer SemVer bounds, SemVer range length <= 128 after trim, and cross-pack dependency/cycle/reflexMin checks.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "version"
+  ],
+  "properties": {
+    "name": {
+      "$ref": "#/$defs/packName"
+    },
+    "version": {
+      "$ref": "#/$defs/semver"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+      "default": ""
+    },
+    "reflexMin": {
+      "$ref": "#/$defs/semver",
+      "default": "0.0.0"
+    },
+    "depends": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/depSpec"
+      },
+      "default": []
+    },
+    "pairsWithSkill": {
+      "$ref": "#/$defs/packName"
+    },
+    "corpus": {
+      "$ref": "#/$defs/relativeCorpusPath"
+    }
+  },
+  "$defs": {
+    "packName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "semver": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 128,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "depSpec": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$",
+      "oneOf": [
+        {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        },
+        {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}@(?:[Hh][Tt][Tt][Pp][Ss]?://[^/\\s][^\\s]*|[Ff][Ii][Ll][Ee]:/*[^/\\s][^\\s]*|[Gg][Ii][Tt][Hh][Uu][Bb]:[^/\\s][^\\s]*)$"
+        },
+        {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}@\\s*(?:[*xX]|(?:\\^|~|>=|<=|>|<|=)?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?)(?:\\s+(?:[*xX]|(?:\\^|~|>=|<=|>|<|=)?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?))*(?:\\s*\\|\\|\\s*(?:[*xX]|(?:\\^|~|>=|<=|>|<|=)?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?)(?:\\s+(?:[*xX]|(?:\\^|~|>=|<=|>|<|=)?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?))*)*\\s*$"
+        }
+      ]
+    },
+    "relativeCorpusPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(?:[A-Za-z](?:[^:/\\\\\\u0000-\\u001f\\u007f][^/\\\\\\u0000-\\u001f\\u007f]*)?|[^A-Za-z./\\\\\\u0000-\\u001f\\u007f][^/\\\\\\u0000-\\u001f\\u007f]*|\\.(?:[^./\\\\\\u0000-\\u001f\\u007f][^/\\\\\\u0000-\\u001f\\u007f]*)?|\\.\\.[^/\\\\\\u0000-\\u001f\\u007f]+)(?:[/\\\\](?:[^./\\\\\\u0000-\\u001f\\u007f][^/\\\\\\u0000-\\u001f\\u007f]*|\\.(?:[^./\\\\\\u0000-\\u001f\\u007f][^/\\\\\\u0000-\\u001f\\u007f]*)?|\\.\\.[^/\\\\\\u0000-\\u001f\\u007f]+)?)*$"
+    }
+  }
+}

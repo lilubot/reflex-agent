@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" fill="none" aria-label="Reflex">
+  <!-- GitHub social preview. Render: rsvg-convert -w 1280 -h 640 brand/social-preview.svg -o brand/social-preview.png -->
+  <rect width="1280" height="640" fill="#09090b"/>
+  <!-- wordmark-dark.svg (304x96) at 3x, centered -->
+  <g transform="translate(184 140) scale(3)">
+    <g font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Inter, Helvetica, Arial, sans-serif" fill="#fafafa">
+      <text x="110" y="68" text-anchor="end" font-weight="300" font-size="56" letter-spacing="-2">Re</text>
+      <text x="172" y="68" font-weight="900" font-size="56" letter-spacing="-3">flex</text>
+    </g>
+    <polyline points="122,34 141,62 160,34" stroke="#fafafa" stroke-width="6" stroke-linecap="butt" stroke-linejoin="miter"/>
+  </g>
+  <g font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Inter, Helvetica, Arial, sans-serif" text-anchor="middle">
+    <text x="640" y="490" fill="#d4d4d8" font-size="36" font-weight="400">Deterministic guardrails and verified workflows for coding agents</text>
+    <text x="640" y="548" fill="#71717a" font-size="26" font-weight="400">Claude Code · Codex CLI · Pi · OMP — zero dependencies, plain Markdown rules</text>
+  </g>
+</svg>

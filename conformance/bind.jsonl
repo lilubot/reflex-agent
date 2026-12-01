@@ -1,0 +1,67 @@
+{"id":"none","kind":"parse","text":"","home":"/home/u","platform":"posix","expect":null}
+{"id":"one-root","kind":"parse","text":"reflex-bind: write=/w/app\nShip it.","home":"/home/u","platform":"posix","expect":["/w/app"]}
+{"id":"two-roots","kind":"parse","text":"reflex-bind: write=/w/app, /w/app.wt/bind-258","home":"/home/u","platform":"posix","expect":["/w/app","/w/app.wt/bind-258"]}
+{"id":"tilde-root","kind":"parse","text":"reflex-bind: write=~/reports","home":"/home/u","platform":"posix","expect":["/home/u/reports"]}
+{"id":"crlf","kind":"parse","text":"reflex-bind: write=/w/app\r\nFix the parse corpus.\r\n","home":"/home/u","platform":"posix","expect":["/w/app"]}
+{"id":"indented","kind":"parse","text":"Fix the flaky replay.\n  \treflex-bind: write=/w/app\n","home":"/home/u","platform":"posix","expect":["/w/app"]}
+{"id":"no-line","kind":"parse","text":"Fix the flaky test in conformance/packs.jsonl.\nReport the failing ids.\n","home":"/home/u","platform":"posix","expect":null}
+{"id":"two-lines","kind":"parse","text":"reflex-bind: write=/w/a\nreflex-bind: write=/w/b","home":"/home/u","platform":"posix","expect":[]}
+{"id":"relative-root","kind":"parse","text":"reflex-bind: write=src/a.py","home":"/home/u","platform":"posix","expect":[]}
+{"id":"empty-value","kind":"parse","text":"reflex-bind: write=","home":"/home/u","platform":"posix","expect":[]}
+{"id":"nine-roots","kind":"parse","text":"reflex-bind: write=/w/1,/w/2,/w/3,/w/4,/w/5,/w/6,/w/7,/w/8,/w/9","home":"/home/u","platform":"posix","expect":[]}
+{"id":"unknown-key","kind":"parse","text":"reflex-bind: mode=read-only","home":"/home/u","platform":"posix","expect":[]}
+{"id":"win32-drive-root","kind":"parse","text":"reflex-bind: write=C:\\Work\\App\\","home":"C:\\Users\\u","platform":"win32","expect":["c:/work/app"]}
+{"id":"win32-forward-slash-root","kind":"parse","text":"reflex-bind: write=C:/Work/App","home":"C:\\Users\\u","platform":"win32","expect":["c:/work/app"]}
+{"id":"line-inside-word","kind":"parse","text":"xreflex-bind: write=/a","home":"/home/u","platform":"posix","expect":null}
+{"id":"trailing-slash-root","kind":"parse","text":"reflex-bind: write=/w/app/","home":"/home/u","platform":"posix","expect":["/w/app"]}
+{"id":"mid-text","kind":"parse","text":"Fix the parse corpus.\nreflex-bind: write=/w/app\nReport changed ids.","home":"/home/u","platform":"posix","expect":["/w/app"]}
+{"id":"inside-abs","kind":"outside","roots":["/w/app"],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"edit","targets":["/w/app/src/a.ts"]},"expect":null}
+{"id":"outside-abs","kind":"outside","roots":["/w/app"],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"edit","targets":["/w/other/b.ts"]},"expect":"edit /w/other/b.ts"}
+{"id":"relative-inside","kind":"outside","roots":["/w/app"],"cwd":"/w/app/src","home":"/home/u","platform":"posix","call":{"tool":"edit","targets":["a.ts"]},"expect":null}
+{"id":"relative-outside","kind":"outside","roots":["/w/app.wt/feat"],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"edit","targets":["src/a.py"]},"expect":"edit src/a.py","note":"#258 incident: cwd is another checkout, so the relative target resolves under it, not under the binding"}
+{"id":"root-itself","kind":"outside","roots":["/w/app"],"cwd":"/w","home":"/home/u","platform":"posix","call":{"tool":"write","targets":["/w/app"]},"expect":null}
+{"id":"file-root-exact","kind":"outside","roots":["/w/app/report.md"],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"write","targets":["/w/app/report.md"]},"expect":null}
+{"id":"file-root-sibling","kind":"outside","roots":["/w/app/report.md"],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"write","targets":["/w/app/other.md"]},"expect":"write /w/app/other.md"}
+{"id":"sibling-prefix","kind":"outside","roots":["/w/app"],"cwd":"/w","home":"/home/u","platform":"posix","call":{"tool":"edit","targets":["/w/app-old/x.ts"]},"expect":"edit /w/app-old/x.ts"}
+{"id":"dotdot","kind":"outside","roots":["/w/app"],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"edit","targets":["/w/app/../x"]},"expect":"edit /w/app/../x"}
+{"id":"tilde-target","kind":"outside","roots":["/home/u/reports"],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"write","targets":["~/notes.txt"]},"expect":"write ~/notes.txt"}
+{"id":"url-target-skipped","kind":"outside","roots":["/w/app"],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"read","targets":["https://example.com/pkg"]},"expect":null,"note":"a scheme target is never outside"}
+{"id":"mixed-targets","kind":"outside","roots":["/w/app"],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"edit","targets":["src/in.ts","/w/other/out.ts"]},"expect":"edit /w/other/out.ts"}
+{"id":"rooted-bash-absent","kind":"outside","roots":["/w/app"],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"bash","targets":[],"command":"git worktree add ../other x"},"expect":null,"note":"a rooted child's shell call never sets outside; command lines come only from write=none"}
+{"id":"none-bash","kind":"outside","roots":[],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"bash","targets":[],"command":"git worktree add ../x -b feat"},"expect":"bash git worktree add ../x -b feat"}
+{"id":"none-write","kind":"outside","roots":[],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"write","targets":["/w/any/a.ts"]},"expect":"write /w/any/a.ts"}
+{"id":"none-task","kind":"outside","roots":[],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"task","targets":[]},"expect":"task"}
+{"id":"none-read","kind":"outside","roots":[],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"read","targets":["/etc/hosts"]},"expect":"read /etc/hosts"}
+{"id":"win32-case-insensitive","kind":"outside","roots":["c:/work/app"],"cwd":"C:\\Work\\App","home":"C:\\Users\\u","platform":"win32","call":{"tool":"edit","targets":["C:\\Work\\App\\x.ts"]},"expect":null}
+{"id":"win32-backslash","kind":"outside","roots":["c:/work/app"],"cwd":"C:\\Work\\App","home":"C:\\Users\\u","platform":"win32","call":{"tool":"edit","targets":["C:\\Other\\out.ts"]},"expect":"edit C:\\Other\\out.ts"}
+{"id":"root-slash","kind":"outside","roots":["/"],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"edit","targets":["/w/app/x","/etc/hosts"]},"expect":null,"note":"a root ending in / prefixes with itself, so / covers every absolute target"}
+{"id":"posix-backslash-literal","kind":"outside","roots":["/w/app"],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"write","targets":["/w/app\\escape.txt"]},"expect":"write /w/app\\escape.txt","note":"on POSIX a backslash is a name character, so this names a sibling of the root"}
+{"id":"local-path-with-scheme-text","kind":"outside","roots":["/w/app"],"cwd":"/w/app","home":"/home/u","platform":"posix","call":{"tool":"write","targets":["/w/other/cache/http://artifact"]},"expect":"write /w/other/cache/http://artifact","note":"only a leading scheme exempts a target"}
+{"id":"sub-no-bind","kind":"subagent","text":"Just do the task.","home":"/home/u","platform":"posix","expect":null}
+{"id":"sub-flow-only-single","kind":"subagent","text":"reflex-bind: flow=pack/verify\nShip it.","home":"/home/u","platform":"posix","expect":{"roots":null,"flows":["pack/verify"]}}
+{"id":"sub-flow-only-multi-dedup","kind":"subagent","text":"reflex-bind: flow=pack/verify, user/lint.v1, pack/verify","home":"/home/u","platform":"posix","expect":{"roots":null,"flows":["pack/verify","user/lint.v1"]}}
+{"id":"sub-write-and-flow","kind":"subagent","text":"reflex-bind: write=/w/app; flow=pack/verify","home":"/home/u","platform":"posix","expect":{"roots":["/w/app"],"flows":["pack/verify"]}}
+{"id":"sub-flow-then-write-none","kind":"subagent","text":"reflex-bind: flow=project/gate, pack/verify; write=none","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":["project/gate","pack/verify"]}}
+{"id":"sub-crlf-indented-combined","kind":"subagent","text":"Do work.\r\n  \treflex-bind: write=~/work; flow=user/a_1-2\r\n","home":"/home/u","platform":"posix","expect":{"roots":["/home/u/work"],"flows":["user/a_1-2"]}}
+{"id":"sub-win32-write-and-flow","kind":"subagent","text":"reflex-bind: write=C:\\Work\\App\\; flow=pack/ship","home":"C:\\Users\\u","platform":"win32","expect":{"roots":["c:/work/app"],"flows":["pack/ship"]}}
+{"id":"sub-flow-empty","kind":"subagent","text":"reflex-bind: flow=","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"sub-flow-missing-id","kind":"subagent","text":"reflex-bind: flow=pack","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"sub-flow-harness-scope","kind":"subagent","text":"reflex-bind: flow=harness/x","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"sub-flow-with-step","kind":"subagent","text":"reflex-bind: flow=pack/a#step","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"sub-flow-extra-slash","kind":"subagent","text":"reflex-bind: flow=pack/a/b","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"sub-flow-dotdot","kind":"subagent","text":"reflex-bind: flow=pack/..","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"sub-flow-nine","kind":"subagent","text":"reflex-bind: flow=pack/f1,pack/f2,pack/f3,pack/f4,pack/f5,pack/f6,pack/f7,pack/f8,pack/f9","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"sub-dup-write","kind":"subagent","text":"reflex-bind: write=/w/a; write=/w/b","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"sub-dup-flow","kind":"subagent","text":"reflex-bind: flow=pack/a; flow=pack/b","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"sub-trailing-semi","kind":"subagent","text":"reflex-bind: flow=pack/a;","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"sub-mixed-valid-write-bad-flow","kind":"subagent","text":"reflex-bind: write=/w/a; flow=bad","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"sub-mixed-bad-write-valid-flow","kind":"subagent","text":"reflex-bind: write=src/a; flow=pack/a","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"sub-two-bind-lines","kind":"subagent","text":"reflex-bind: write=none\nreflex-bind: flow=pack/a","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"sub-mixed-case-key","kind":"subagent","text":" \tReFlEx-BiNd: write=/w/app; flow=user/Ship","home":"/home/u","platform":"posix","expect":{"roots":["/w/app"],"flows":["user/Ship"]}}
+{"id":"sub-mixed-case-duplicate","kind":"subagent","text":"reflex-bind: write=/w/a\nREFLEX-BIND: flow=pack/a","home":"/home/u","platform":"posix","expect":{"roots":[],"flows":[],"invalid":true}}
+{"id":"posix-parent-to-root","kind":"parse","text":"reflex-bind: write=/repo/..","home":"/home/u","platform":"posix","expect":[]}
+{"id":"posix-dot-root","kind":"parse","text":"reflex-bind: write=/.","home":"/home/u","platform":"posix","expect":[]}
+{"id":"posix-double-slash-root","kind":"parse","text":"reflex-bind: write=//","home":"/home/u","platform":"posix","expect":[]}
+{"id":"win32-drive-parent-to-root","kind":"parse","text":"reflex-bind: write=C:/repo/..","home":"C:\\Users\\u","platform":"win32","expect":[]}
+{"id":"win32-unc-parent-to-root","kind":"parse","text":"reflex-bind: write=\\\\server\\share\\repo\\..","home":"C:\\Users\\u","platform":"win32","expect":[]}
+{"id":"win32-unc-project","kind":"parse","text":"reflex-bind: write=//Server/Share/Project","home":"C:\\Users\\u","platform":"win32","expect":["//server/share/project"]}

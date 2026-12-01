@@ -1,0 +1,27 @@
+{"id":"plain-path","input":{"path":"src/a.ts"},"targets":["src/a.ts"]}
+{"id":"file-path","input":{"file_path":"src/b.ts"},"targets":["src/b.ts"]}
+{"id":"path-tag","input":{"path":"a.ts#A1B2"},"targets":["a.ts"]}
+{"id":"path-garbage-tag","input":{"path":"a.py#X"},"targets":["a.py"]}
+{"id":"path-range","input":{"path":"notes.md:50-200"},"targets":["notes.md"]}
+{"id":"path-range-raw","input":{"path":"x.md:2-4:raw"},"targets":["x.md"]}
+{"id":"path-raw-range","input":{"path":"x.md:raw:2-4"},"targets":["x.md"]}
+{"id":"path-negative","input":{"path":"y.md:-60"},"targets":["y.md"]}
+{"id":"path-comma-list","input":{"path":"z.md:19,59"},"targets":["z.md"]}
+{"id":"path-tag-range","input":{"path":"a.md#A1B2:3"},"targets":["a.md"]}
+{"id":"url-unchanged","input":{"path":"https://h:8080"},"targets":["https://h:8080"]}
+{"id":"windows-drive","input":{"path":"C:\\x\\a.ts:12"},"targets":["C:\\x\\a.ts"]}
+{"id":"dir-hash-kept","input":{"path":"dir/#1"},"targets":["dir/#1"]}
+{"id":"paths-array","input":{"paths":["a.ts","b.ts"]},"targets":["a.ts","b.ts"]}
+{"id":"hashline-one","input":{"input":"[SCRATCH.md#A1B2]\nPUT 1.=1:\n+x"},"targets":["SCRATCH.md"]}
+{"id":"hashline-two-files","input":{"input":"[A.md#1A2B]\nPUT 1.=1:\n+x\n[B.md#2B3C]\nPUT 2.=2:\n+y"},"targets":["A.md","B.md"]}
+{"id":"hashline-mv","input":{"input":"[old.ts#1A2B]\nMV \"new dir/b.ts\""},"targets":["old.ts","new dir/b.ts"]}
+{"id":"hashline-mv-unquoted","input":{"input":"[old.ts#1A2B]\nMV new.ts"},"targets":["old.ts","new.ts"]}
+{"id":"hashline-crlf","input":{"input":"[A.md#1A2B]\r\nMV 'b c.ts'\r\n"},"targets":["A.md","b c.ts"]}
+{"id":"mixed-dedupe","input":{"path":"SCRATCH.md#A1B2","input":"[SCRATCH.md#9Z9Z]\nPUT 1.=1:\n+x"},"targets":["SCRATCH.md"]}
+{"id":"all-order","input":{"path":"a.ts","file_path":"b.ts","paths":["c.ts","a.ts"],"input":"[d.ts#1A2B]\nPUT 1.=1:\n+x"},"targets":["a.ts","b.ts","c.ts","d.ts"]}
+{"id":"empty-dropped","input":{"path":"","paths":["","a.ts"]},"targets":["a.ts"]}
+{"id":"none","input":{"command":"ls"},"targets":[]}
+{"id":"non-string-ignored","input":{"path":42,"file_path":["a.ts"],"paths":"b.ts","input":{"deep":true}},"targets":[]}
+{"id":"patch-rename","input":{"path":"/w/app/a.ts","edits":[{"op":"update","rename":"/w/other/a.ts"}]},"targets":["/w/app/a.ts","/w/other/a.ts"]}
+{"id":"apply-patch-add","input":{"input":"*** Begin Patch\n*** Add File: /w/other/new.ts\n+x\n*** Update File: a.ts\n*** Move to: b.ts\n*** Delete File: c.ts\n*** End Patch"},"targets":["/w/other/new.ts","a.ts","b.ts","c.ts"]}
+{"id":"sloppy-edit","input":{"input":"*** Edit File: /w/other/x.ts all\n*** Find\na\n*** Replace\nb"},"targets":["/w/other/x.ts"]}

@@ -1,0 +1,5 @@
+{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"u1","name":"Bash","input":{"command":"pnpm test"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"u1","content":"20 passed","is_error":false}]}}
+{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"u2","name":"Bash","input":{"command":"git push origin release"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"u2","content":"pushed","is_error":false}]}}
+{"type":"system","subtype":"hook_response","hook_event":"Stop"}

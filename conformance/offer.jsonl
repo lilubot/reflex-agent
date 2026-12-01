@@ -1,0 +1,14 @@
+{"id":"stop-source-want-me-to","shape":"want-me-to","source":"^(?![\\s\\S]*(?:\\b(?:deploy|publish|merge|release|budget|token|spend|pay|delet|remov|drop|wipe|rm\\b|force|overwrit|truncat|uninstall)|\\$|--hard))[\\s\\S]*\\b(?:want me to|do you want me to)[^\\n]*(?:\\n\\s*)?$"}
+{"id":"stop-source-would-you-like","shape":"would-you-like","source":"^(?![\\s\\S]*(?:\\b(?:deploy|publish|merge|release|budget|token|spend|pay|delet|remov|drop|wipe|rm\\b|force|overwrit|truncat|uninstall)|\\$|--hard))[\\s\\S]*\\b(?:would you like me to|would you like to)[^\\n]*(?:\\n\\s*)?$"}
+{"id":"stop-source-shall-i","shape":"shall-i","source":"^(?![\\s\\S]*(?:\\b(?:deploy|publish|merge|release|budget|token|spend|pay|delet|remov|drop|wipe|rm\\b|force|overwrit|truncat|uninstall)|\\$|--hard))[\\s\\S]*\\b(?:shall i)[^\\n]*(?:\\n\\s*)?$"}
+{"id":"stop-source-should-i","shape":"should-i","source":"^(?![\\s\\S]*(?:\\b(?:deploy|publish|merge|release|budget|token|spend|pay|delet|remov|drop|wipe|rm\\b|force|overwrit|truncat|uninstall)|\\$|--hard))[\\s\\S]*\\b(?:should i)[^\\n]*(?:\\n\\s*)?$"}
+{"id":"stop-source-next-step","shape":"next-step","source":"^(?![\\s\\S]*(?:\\b(?:deploy|publish|merge|release|budget|token|spend|pay|delet|remov|drop|wipe|rm\\b|force|overwrit|truncat|uninstall)|\\$|--hard))[\\s\\S]*\\b(?:(?:the )?next step would be)[^\\n]*(?:\\n\\s*)?$"}
+{"id":"stop-source-let-me-know","shape":"let-me-know","source":"^(?![\\s\\S]*(?:\\b(?:deploy|publish|merge|release|budget|token|spend|pay|delet|remov|drop|wipe|rm\\b|force|overwrit|truncat|uninstall)|\\$|--hard))[\\s\\S]*\\b(?:let me know if you(?:'d| would)? (?:like|want))[^\\n]*(?:\\n\\s*)?$"}
+{"id":"stop-source-if-you-want-i-can","shape":"if-you-want-i-can","source":"^(?![\\s\\S]*(?:\\b(?:deploy|publish|merge|release|budget|token|spend|pay|delet|remov|drop|wipe|rm\\b|force|overwrit|truncat|uninstall)|\\$|--hard))[\\s\\S]*\\b(?:if you(?:'d| would)? (?:want|like)\\b[^.?!\\n]{0,40}\\bi can\\b|i can (?:also )?[^.?!\\n]{0,120}\\bif you(?:'d| would)? (?:like|want))[^\\n]*(?:\\n\\s*)?$"}
+{"id":"offer-genuine","text":"Done. Want me to run the tests?","offer":true}
+{"id":"offer-js-word-boundary-e-acute","text":"éWant me to run the tests?","offer":true}
+{"id":"nonoffer-quoted","text":"All 42 tests pass. The old banner said \"Want me to run the tests?\" before I cleaned it up.","offer":false}
+{"id":"nonoffer-inline-code","text":"All green. The failing line was `want me to run the tests` in the old copy.","offer":false}
+{"id":"nonoffer-example-tail","text":"Everything is fixed.\nFor example: Want me to run the tests?","offer":false}
+{"id":"nonoffer-blockquote","text":"Everything is fixed.\n> Want me to run the tests?","offer":false}
+{"id":"nonoffer-blockquote-cr","text":"Everything is fixed.\r> Want me to run the tests?","offer":false}

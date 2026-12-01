@@ -1,0 +1,7 @@
+{
+  "name": "kill-switch",
+  "version": "0.2.0",
+  "description": "Fail-closed kill switches latching on catastrophic filesystem wipe or database drop commands.",
+  "reflexMin": "0.2.0",
+  "depends": []
+}

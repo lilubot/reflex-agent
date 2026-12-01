@@ -1,0 +1,11 @@
+{"id":"sorted","input":{"timeout":5,"command":"ls","name":"svc"},"args":["command","name","timeout"]}
+{"id":"nested-ignored","input":{"path":"a.ts","options":{"deep":true,"deeper":{"x":1}},"mode":"w"},"args":["mode","options","path"]}
+{"id":"long-key-dropped","input":{"ok":1,"thisArgumentKeyNameIsDefinitelyLongerThanFortyChars":2,"alsoFine":"x"},"args":["alsoFine","ok"]}
+{"id":"forty-exact-kept","input":{"abcdefghijklmnopqrstuvwxyz0123456789ABCD":1,"z":2},"args":["abcdefghijklmnopqrstuvwxyz0123456789ABCD","z"]}
+{"id":"cap-32","input":{"k01":1,"k02":1,"k03":1,"k04":1,"k05":1,"k06":1,"k07":1,"k08":1,"k09":1,"k10":1,"k11":1,"k12":1,"k13":1,"k14":1,"k15":1,"k16":1,"k17":1,"k18":1,"k19":1,"k20":1,"k21":1,"k22":1,"k23":1,"k24":1,"k25":1,"k26":1,"k27":1,"k28":1,"k29":1,"k30":1,"k31":1,"k32":1,"k33":1,"k34":1},"args":["k01","k02","k03","k04","k05","k06","k07","k08","k09","k10","k11","k12","k13","k14","k15","k16","k17","k18","k19","k20","k21","k22","k23","k24","k25","k26","k27","k28","k29","k30","k31","k32"]}
+{"id":"empty-object","input":{},"args":null}
+{"id":"string-input","input":"command","args":null}
+{"id":"array-input","input":[{"command":"ls"}],"args":null}
+{"id":"null-input","input":null,"args":null}
+{"id":"number-input","input":7,"args":null}
+{"id":"insertion-order-irrelevant","input":{"zebra":1,"alpha":2,"mid":3},"args":["alpha","mid","zebra"]}

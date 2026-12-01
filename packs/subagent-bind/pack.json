@@ -1,0 +1,7 @@
+{
+  "name": "subagent-bind",
+  "version": "0.2.0",
+  "description": "Bound-subagent enforcement preventing out-of-root writes, nested spawns, and mutating shell commands.",
+  "reflexMin": "0.2.0",
+  "depends": []
+}

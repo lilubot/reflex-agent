@@ -1,0 +1,19 @@
+{"id":"no-evidence-collecting","min":5,"expect":"collecting"}
+{"id":"treated-below-min","treated":{"n":4,"recovered":4},"control":{"n":6,"recovered":3},"min":5,"expect":"collecting"}
+{"id":"control-below-min","treated":{"n":6,"recovered":5},"control":{"n":4,"recovered":1},"min":5,"expect":"collecting"}
+{"id":"min-reached-helping","treated":{"n":6,"recovered":5},"control":{"n":6,"recovered":2},"min":5,"expect":"helping"}
+{"id":"equal-rates-not-helping","treated":{"n":6,"recovered":3},"control":{"n":6,"recovered":3},"min":5,"expect":"not helping"}
+{"id":"worse-with-hint-not-helping","treated":{"n":6,"recovered":2},"control":{"n":6,"recovered":4},"min":5,"expect":"not helping"}
+{"id":"control-at-self-recovery-bar-not-needed","treated":{"n":10,"recovered":10},"control":{"n":10,"recovered":9},"min":5,"expect":"not needed"}
+{"id":"control-just-below-bar-helping","treated":{"n":10,"recovered":9},"control":{"n":10,"recovered":8},"min":5,"expect":"helping"}
+{"id":"misleading-suggestion-not-helping","treated":{"n":2,"recovered":2},"control":{"n":1,"recovered":1},"followedOk":1,"followedFail":6,"min":5,"expect":"not helping"}
+{"id":"tombstoned-identity-not-helping","treated":{"n":6,"recovered":6},"control":{"n":6,"recovered":0},"min":5,"rejected":true,"expect":"not helping"}
+{"id":"shadow-control-only-not-needed","treated":{"n":0,"recovered":0},"control":{"n":10,"recovered":9},"min":5,"expect":"not needed"}
+{"id":"shadow-control-below-bar-collecting","treated":{"n":0,"recovered":0},"control":{"n":10,"recovered":8},"min":5,"expect":"collecting"}
+{"id":"shadow-control-below-min-collecting","treated":{"n":0,"recovered":0},"control":{"n":4,"recovered":4},"min":5,"expect":"collecting"}
+{"id":"no-evidence-min-zero-collecting","min":0,"expect":"collecting"}
+{"id":"stop-harm-is-not-helping-even-when-treated-recovers-more-than-control","treated":{"n":6,"recovered":1},"control":{"n":6,"recovered":0},"harmed":{"treated":5,"control":0},"min":5,"expect":"not helping"}
+{"id":"stop-harm-is-checked-before-collecting","treated":{"n":6,"recovered":1},"harmed":{"treated":5,"control":0},"min":5,"expect":"not helping"}
+{"id":"stop-harm-below-min-does-not-delete","treated":{"n":6,"recovered":2},"control":{"n":6,"recovered":0},"harmed":{"treated":4,"control":0},"min":5,"expect":"helping"}
+{"id":"stop-harm-equal-to-recoveries-does-not-delete","treated":{"n":10,"recovered":5},"control":{"n":10,"recovered":0},"harmed":{"treated":5,"control":0},"min":5,"expect":"helping"}
+{"id":"control-arm-stop-harm-never-deletes","treated":{"n":6,"recovered":5},"control":{"n":6,"recovered":1},"harmed":{"treated":0,"control":9},"min":5,"expect":"helping"}

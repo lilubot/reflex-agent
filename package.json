@@ -1,0 +1,57 @@
+{
+  "name": "reflex",
+  "version": "0.2.0",
+  "private": false,
+  "description": "Reflex — learned, evidence-backed automatic responses for coding agents. Skills are what an agent knows; reflexes are what it does without thinking.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "reflex": "./dist/reflex-cli.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lilubot/reflex-agent.git"
+  },
+  "homepage": "https://github.com/lilubot/reflex-agent#readme",
+  "bugs": {
+    "url": "https://github.com/lilubot/reflex-agent/issues"
+  },
+  "keywords": [
+    "ai-agents",
+    "coding-agents",
+    "claude-code",
+    "codex",
+    "pi",
+    "omp",
+    "guardrails",
+    "workflows",
+    "hooks"
+  ],
+  "files": [
+    "dist/",
+    "packs/",
+    "schemas/",
+    "llms.txt",
+    "skills/"
+  ],
+  "packageManager": "pnpm@11.10.0",
+  "engines": {
+    "bun": ">=1.3",
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "bun test --timeout 30000",
+    "typecheck": "tsc --noEmit",
+    "build": "bun scripts/build.ts",
+    "check": "pnpm typecheck && pnpm build && pnpm test",
+    "flow:check": "bun scripts/flow-check.ts",
+    "compile:skill": "bun scripts/compile-skill.ts",
+    "tune:recursive": "bun scripts/recursive-tune.ts",
+    "acceptance:cc": "bun scripts/cc-acceptance.ts",
+    "headroom": "bun scripts/headroom.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "typescript": "^5.9.0"
+  }
+}

@@ -1,0 +1,19 @@
+{"id":"terminal-valid","kind":"row","row":{"ts":1,"kind":"end","session":"s","tokens_in":100,"tokens_out":20,"cost_usd":0.0125,"elapsed_ms":50,"model":"anthropic/claude-sonnet-4"},"valid":true}
+{"id":"terminal-zero","kind":"row","row":{"ts":1,"kind":"end","session":"s","tokens_in":0,"tokens_out":0,"cost_usd":0,"elapsed_ms":0},"valid":true}
+{"id":"legacy-end","kind":"row","row":{"ts":1,"kind":"end","session":"s"},"valid":true}
+{"id":"negative-price","kind":"row","row":{"ts":1,"kind":"end","session":"s","cost_usd":-1},"valid":false}
+{"id":"fractional-token","kind":"row","row":{"ts":1,"kind":"end","session":"s","tokens_in":0.5},"valid":false}
+{"id":"unsafe-elapsed","kind":"row","row":{"ts":1,"kind":"end","session":"s","elapsed_ms":9007199254740992},"valid":false}
+{"id":"numeric-string","kind":"row","row":{"ts":1,"kind":"end","session":"s","tokens_out":"2"},"valid":false}
+{"id":"invalid-model","kind":"row","row":{"ts":1,"kind":"end","session":"s","model":"model with spaces"},"valid":false}
+{"id":"secret-model","kind":"row","row":{"ts":1,"kind":"end","session":"s","model":"sk-abcdefghijklmnopqrstuvwxyz123456"},"valid":false}
+{"id":"unknown-kind","kind":"row","row":{"ts":1,"kind":"usage","session":"s"},"valid":false}
+{"id":"omp-cached-input-estimated-price-labelled","kind":"normalize","host":"omp","message":{"provider":"anthropic","model":"claude-sonnet-4","usage":{"input":10,"output":3,"cacheRead":20,"cacheWrite":5,"cost":{"total":0.0125}}},"expect":{"tokens_in":35,"tokens_out":3,"cost_usd":0.0125,"cost_basis":"estimate","model":"anthropic/claude-sonnet-4"}}
+{"id":"cc-cached-input-unqualified-model","kind":"normalize","host":"claude-code","message":{"model":"claude-sonnet-4","usage":{"input_tokens":10,"output_tokens":3,"cache_read_input_tokens":20,"cache_creation_input_tokens":5}},"expect":{"tokens_in":35,"tokens_out":3}}
+{"id":"total-only-unknown","kind":"normalize","host":"omp","message":{"usage":{"totalTokens":99}},"expect":{}}
+{"id":"missing-usage","kind":"normalize","host":"claude-code","message":{},"expect":{}}
+{"id":"estimated-terminal","kind":"row","row":{"ts":1,"kind":"end","session":"s","cost_usd":0.01,"cost_basis":"estimate"},"valid":true}
+{"id":"invalid-basis","kind":"row","row":{"ts":1,"kind":"end","session":"s","cost_usd":0.01,"cost_basis":"unknown"},"valid":false}
+{"id":"basis-without-cost","kind":"row","row":{"ts":1,"kind":"end","session":"s","cost_basis":"estimate"},"valid":false}
+{"id":"mixed-terminal-labelled","kind":"row","row":{"ts":1,"kind":"end","session":"s","cost_usd":0.03,"cost_basis":"mixed"},"valid":true}
+{"id":"cache-invalid-not-zero","kind":"normalize","host":"claude-code","message":{"usage":{"input_tokens":5,"output_tokens":2,"cache_read_input_tokens":null}},"expect":{"tokens_out":2}}
