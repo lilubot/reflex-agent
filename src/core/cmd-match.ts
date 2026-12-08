@@ -75,10 +75,105 @@ export function parseCmdMatcher(raw: string): CmdMatcher | string {
  return { kind: "cmd", pattern, tokens };
 }
 
+interface HeredocOp {
+ readonly delim: string;
+ readonly quoted: boolean;
+ readonly strip: boolean;
+}
+
+const HEREDOC_WORD = /'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"|\\([\s\S])|([^\s;&|<>()'"\\]+)/y;
+
+/** `<<`/`<<-` operator at `i` (the first `<`, not a `<<<` here-string) plus its delimiter word. */
+function readHeredocOperator(s: string, i: number): (HeredocOp & { readonly end: number }) | undefined {
+ let j = i + 2;
+ const strip = s[j] === "-";
+ if (strip) j++;
+ while (s[j] === " " || s[j] === "\t" || (s[j] === "\\" && s[j + 1] === "\n")) {
+  j += s[j] === "\\" ? 2 : 1;
+ }
+ let delim = "";
+ let quoted = false;
+ HEREDOC_WORD.lastIndex = j;
+ for (let m = HEREDOC_WORD.exec(s); m; m = HEREDOC_WORD.exec(s)) {
+  j = HEREDOC_WORD.lastIndex;
+  if (m[4] !== undefined) {
+   delim += m[4];
+  } else if (m[3] === "\n") {
+   // Backslash-newline is line continuation, not delimiter quoting.
+  } else {
+   quoted = true;
+   delim += m[1] ?? m[3] ?? m[2]!.replace(/\\(\n|["\\$`])/g, (_, ch: string) => (ch === "\n" ? "" : ch));
+  }
+ }
+ if (/['"\\]/.test(s[j] ?? "") || (delim === "" && !quoted)) return undefined;
+ return { delim, quoted, strip, end: j };
+}
+
+function hasOddTrailingBackslashes(s: string, start: number, end: number): boolean {
+ let count = 0;
+ for (let k = end - 1; k >= start && s[k] === "\\"; k--) count++;
+ return (count & 1) === 1;
+}
+
+/** Body of the heredoc starting at line `start`: ends at the first line equal to the delimiter, else at end of input. */
+function heredocBodyExtent(s: string, start: number, op: HeredocOp): { readonly bodyEnd: number; readonly next: number } {
+ let pos = start;
+ for (;;) {
+  let nl = s.indexOf("\n", pos);
+  let lineEnd = nl < 0 ? s.length : nl;
+  let line = s.slice(pos, lineEnd);
+  if (!op.quoted) {
+   while (nl >= 0 && hasOddTrailingBackslashes(s, pos, lineEnd)) {
+    line = line.slice(0, -1);
+    pos = nl + 1;
+    nl = s.indexOf("\n", pos);
+    lineEnd = nl < 0 ? s.length : nl;
+    line += s.slice(pos, lineEnd);
+   }
+  }
+  if ((op.strip ? line.replace(/^\t+/, "") : line) === op.delim) {
+   return { bodyEnd: lineEnd, next: nl < 0 ? s.length : nl + 1 };
+  }
+  if (nl < 0) return { bodyEnd: s.length, next: s.length };
+  pos = nl + 1;
+ }
+}
+
+/** Steps over a `<<` operator or, at a newline, over the pending bodies; new loop index, or -1 if `s[i]` is neither. */
+function stepHeredoc(s: string, i: number, pending: HeredocOp[]): number {
+ if (s[i] === "<" && s[i + 1] === "<") {
+  if (s[i + 2] === "<") return i + 2;
+  const op = readHeredocOperator(s, i);
+  if (!op) return i + 1;
+  pending.push(op);
+  return op.end - 1;
+ }
+ if (s[i] !== "\n" || pending.length === 0) return -1;
+ let pos = i + 1;
+ for (const op of pending) pos = heredocBodyExtent(s, pos, op).next;
+ pending.length = 0;
+ return pos - 1;
+}
+
 function findClosingBacktick(s: string, start: number): number {
+ const pending: HeredocOp[] = [];
+ let quote = "";
  for (let i = start; i < s.length; i++) {
-  if (s[i] === "\\") { i++; continue; }
-  if (s[i] === "`") return i;
+  const c = s[i]!;
+  if (quote) {
+   if (c === "\\") {
+    if (quote === '"' || s[i + 1] === "`" || s[i + 1] === "\\") i++;
+    continue;
+   }
+   if (c === "`") return i;
+   if (c === quote) quote = "";
+   continue;
+  }
+  if (c === "\\") { i++; continue; }
+  if (c === "`") return i;
+  if (c === "'" || c === '"') { quote = c; continue; }
+  const step = stepHeredoc(s, i, pending);
+  if (step >= 0) i = step;
  }
  return -1;
 }
@@ -86,6 +181,7 @@ function findClosingBacktick(s: string, start: number): number {
 function findClosingSubshell(s: string, start: number): number {
  let depth = 1;
  let quote = "";
+ const pending: HeredocOp[] = [];
  for (let i = start; i < s.length; i++) {
   const c = s[i]!;
   if (quote) {
@@ -95,6 +191,8 @@ function findClosingSubshell(s: string, start: number): number {
   }
   if (c === "\\") { i++; continue; }
   if (c === "'" || c === '"') { quote = c; continue; }
+  const step = stepHeredoc(s, i, pending);
+  if (step >= 0) { i = step; continue; }
   if (c === "(") depth++;
   else if (c === ")" && --depth === 0) return i;
  }
@@ -137,12 +235,18 @@ interface SubshellSpan {
  readonly tokenIdx: number;
 }
 
+interface HeredocBody extends HeredocOp {
+ body: string;
+ subshells: SubshellSpan[];
+}
+
 interface RawSegmentNode {
  readonly kind: "raw";
  readonly sepBefore: string;
  readonly tokens: readonly ShellToken[];
  readonly rawText: string;
  readonly subshells: readonly SubshellSpan[];
+ readonly heredocs: readonly HeredocBody[];
 }
 
 interface GroupNode {
@@ -153,13 +257,78 @@ interface GroupNode {
  readonly inner: ShellTree;
 }
 
-type TreeNode = RawSegmentNode | GroupNode;
+interface HeredocNode {
+ readonly kind: "heredoc";
+ readonly sepBefore: string;
+ readonly items: readonly HeredocBody[];
+}
+
+type TreeNode = RawSegmentNode | GroupNode | HeredocNode;
 
 interface ShellTree {
  readonly nodes: readonly TreeNode[];
  readonly trailingSep: string;
  readonly trailingMalformed?: string;
  readonly malformed: boolean;
+}
+
+/** Strips unquoted heredoc `\<newline>` continuations while preserving physical source offsets. */
+function stripBodyContinuations(body: string): { logical: string; srcIdx: number[] } {
+ let logical = "";
+ const srcIdx: number[] = [];
+ for (let i = 0; i < body.length; i++) {
+  const c = body[i]!;
+  if (c === "\\" && i + 1 < body.length) {
+   const next = body[i + 1]!;
+   if (next === "\n") {
+    i++;
+    continue;
+   }
+   if (next === "\\" || next === "$" || next === "`") {
+    logical += c + next;
+    srcIdx.push(i, i + 1);
+    i++;
+    continue;
+   }
+  }
+  logical += c;
+  srcIdx.push(i);
+ }
+ return { logical, srcIdx };
+}
+
+/** `$(...)` and backtick substitutions in an unquoted heredoc body; `\`-escaped openers are prose. */
+function scanBodySubstitutions(body: string, depth: number): { subs: SubshellSpan[]; malformed: boolean } {
+ const subs: SubshellSpan[] = [];
+ let malformed = false;
+ if (depth >= MAX_SUBSHELL_DEPTH) return { subs, malformed };
+ let logical = body;
+ let srcIdx: number[] | undefined;
+ if (body.includes("\\\n")) {
+  const stripped = stripBodyContinuations(body);
+  logical = stripped.logical;
+  srcIdx = stripped.srcIdx;
+ }
+ for (let i = 0; i < logical.length; i++) {
+  const c = logical[i]!;
+  if (c === "\\") { i++; continue; }
+  const dollar = c === "$" && logical[i + 1] === "(";
+  if (!dollar && c !== "`") continue;
+  const innerStart = dollar ? i + 2 : i + 1;
+  const end = dollar ? findClosingSubshell(logical, innerStart) : findClosingBacktick(logical, innerStart);
+  if (end < 0) continue;
+  const inner = tokenizeTree(logical.slice(innerStart, end), depth + 1);
+  if (inner.malformed) malformed = true;
+  const startOff = srcIdx ? srcIdx[i]! : i;
+  const endOff = (srcIdx ? srcIdx[end]! : end) + 1;
+  subs.push(
+   dollar
+    ? { start: startOff, end: endOff, open: "$(", close: ")", tree: inner, tokenIdx: -1 }
+    : { start: startOff, end: endOff, open: "`", close: "`", tree: inner, tokenIdx: -1 },
+  );
+  i = end;
+ }
+ return { subs, malformed };
 }
 
 function tokenizeTree(cmd: string, depth: number): ShellTree {
@@ -176,6 +345,8 @@ function tokenizeTree(cmd: string, depth: number): ShellTree {
  let malformed = false;
  let segStart = 0;
  let pendingSep = "";
+ let pending: HeredocBody[] = [];
+ let segHeredocs: HeredocBody[] = [];
 
  const flushToken = () => {
   if (started) {
@@ -209,11 +380,30 @@ function tokenizeTree(cmd: string, depth: number): ShellTree {
     tokens: rawTokens,
     rawText,
     subshells: adjusted,
+    heredocs: segHeredocs,
    });
    rawTokens = [];
    subshells = [];
    pendingSep = "";
   }
+  segHeredocs = [];
+ };
+ const consumeHeredocBodies = (nlIdx: number): number => {
+  const items = pending;
+  pending = [];
+  let pos = nlIdx + 1;
+  for (const h of items) {
+   const { bodyEnd, next } = heredocBodyExtent(cmd, pos, h);
+   h.body = cmd.slice(pos, bodyEnd);
+   if (!h.quoted) {
+    const scanned = scanBodySubstitutions(h.body, depth);
+    h.subshells = scanned.subs;
+    if (scanned.malformed) malformed = true;
+   }
+   pos = next;
+  }
+  nodes.push({ kind: "heredoc", sepBefore: "\n", items });
+  return pos - 1;
  };
 
  for (let i = 0; i < cmd.length; i++) {
@@ -291,6 +481,7 @@ function tokenizeTree(cmd: string, depth: number): ShellTree {
    const commentStart = i;
    while (i < cmd.length && cmd[i] !== "\n") i++;
    flushRawSegment(commentStart);
+   if (pending.length > 0 && cmd[i] === "\n") i = consumeHeredocBodies(i);
    if (i < cmd.length && cmd[i] === "\n" && nodes.length > 0 && pendingSep === "") {
     pendingSep = "\n";
    }
@@ -331,6 +522,16 @@ function tokenizeTree(cmd: string, depth: number): ShellTree {
     winPath = false;
    } else {
     flushToken();
+   }
+   if (c === "<" && cmd[i + 1] === "<" && cmd[i + 2] !== "<") {
+    const op = readHeredocOperator(cmd, i);
+    if (op) {
+     const h: HeredocBody = { delim: op.delim, quoted: op.quoted, strip: op.strip, body: "", subshells: [] };
+     pending.push(h);
+     segHeredocs.push(h);
+     i = op.end - 1;
+     continue;
+    }
    }
    let j = i + 1;
    while (j < cmd.length && (cmd[j] === ">" || cmd[j] === "<")) j++;
@@ -378,6 +579,7 @@ function tokenizeTree(cmd: string, depth: number): ShellTree {
     sep = c;
    }
    flushRawSegment(sepStart);
+   if (pending.length > 0 && cmd[i] === "\n") i = consumeHeredocBodies(i);
    if (nodes.length > 0 && sep !== "" && (pendingSep === "" || sep !== "\n")) {
     pendingSep = sep;
    }
@@ -452,6 +654,8 @@ function stripSubshellBodies(rawText: string, subshells: readonly SubshellSpan[]
  return out;
 }
 
+const SHELL_KEYWORDS: ReadonlySet<string> = new Set(["if", "then", "elif", "else", "do", "while", "until", "!", "{"]);
+
 interface CompiledSubshell {
  readonly start: number;
  readonly end: number;
@@ -460,13 +664,25 @@ interface CompiledSubshell {
  readonly tree: CompiledTree;
 }
 
-type CompiledNode =
+interface CompiledHeredoc {
+ readonly ref: HeredocBody;
+ readonly subshells: readonly CompiledSubshell[];
+}
+
+interface CompiledHeredocNode {
+ readonly kind: "heredoc";
+ readonly sepBefore: string;
+ readonly items: readonly CompiledHeredoc[];
+}
+
+type CompiledSegmentNode =
  | {
    readonly kind: "leaf";
    readonly sepBefore: string;
    readonly segIdx: number;
    readonly rawText: string;
    readonly subshells: readonly CompiledSubshell[];
+   readonly heredocs: readonly HeredocBody[];
   }
  | {
    readonly kind: "wrapper";
@@ -477,6 +693,7 @@ type CompiledNode =
    readonly rawText: string;
    readonly inner: CompiledTree;
    readonly outerSubshells: readonly CompiledSubshell[];
+   readonly heredocs: readonly HeredocBody[];
   }
  | {
    readonly kind: "group";
@@ -485,6 +702,8 @@ type CompiledNode =
    readonly close: ")";
    readonly inner: CompiledTree;
   };
+
+type CompiledNode = CompiledSegmentNode | CompiledHeredocNode;
 
 interface CompiledTree {
  readonly nodes: readonly CompiledNode[];
@@ -518,7 +737,11 @@ function parseShellTreeInternal(
    while (idx < seg.length && seg[idx]!.envAssign) idx++;
    if (idx >= seg.length) {
     const subs = compileSubshells(rawNode.subshells);
-    return { kind: "leaf", sepBefore: rawNode.sepBefore, segIdx: -1, rawText: rawNode.rawText, subshells: subs };
+    return { kind: "leaf", sepBefore: rawNode.sepBefore, segIdx: -1, rawText: rawNode.rawText, subshells: subs, heredocs: rawNode.heredocs };
+   }
+   if (!seg[idx]!.quoted && SHELL_KEYWORDS.has(seg[idx]!.text)) {
+    idx++;
+    continue;
    }
    const head = stripProgExt(baseProg(seg[idx]!.text));
    if (head === "nohup" || head === "time" || head === "builtin") {
@@ -625,6 +848,7 @@ function parseShellTreeInternal(
          tokens: singleCombined,
          rawText: rawNode.rawText,
          subshells: rawNode.subshells,
+         heredocs: rawNode.heredocs,
         };
         return compileRaw(envCombined);
        }
@@ -651,6 +875,7 @@ function parseShellTreeInternal(
          rawText: rawNode.rawText,
          inner: innerRes.compiled,
          outerSubshells: outerSubs,
+         heredocs: rawNode.heredocs,
         };
        }
        void rawIdx;
@@ -729,6 +954,7 @@ function parseShellTreeInternal(
       rawText: rawNode.rawText,
       inner: innerRes.compiled,
       outerSubshells,
+      heredocs: rawNode.heredocs,
      };
     }
    }
@@ -742,7 +968,7 @@ function parseShellTreeInternal(
    segmentTexts.push(stripSubshellBodies(rawNode.rawText, rawNode.subshells));
   }
   const subs = compileSubshells(rawNode.subshells);
-  return { kind: "leaf", sepBefore: rawNode.sepBefore, segIdx, rawText: rawNode.rawText, subshells: subs };
+  return { kind: "leaf", sepBefore: rawNode.sepBefore, segIdx, rawText: rawNode.rawText, subshells: subs, heredocs: rawNode.heredocs };
  };
 
  for (let k = 0; k < tree.nodes.length; k++) {
@@ -751,6 +977,12 @@ function parseShellTreeInternal(
    const innerRes = parseShellTreeInternal(node.inner, depth + 1, segments, segmentTexts, k === 0 ? prependToFirst : undefined);
    if (innerRes.malformed) malformed = true;
    compiledNodes.push({ kind: "group", sepBefore: node.sepBefore, open: node.open, close: node.close, inner: innerRes.compiled });
+  } else if (node.kind === "heredoc") {
+   compiledNodes.push({
+    kind: "heredoc",
+    sepBefore: node.sepBefore,
+    items: node.items.map((ref) => ({ ref, subshells: compileSubshells(ref.subshells) })),
+   });
   } else {
    compiledNodes.push(compileRaw(node, k === 0 ? prependToFirst : undefined));
   }
@@ -766,97 +998,134 @@ function parseShellTreeInternal(
  };
 }
 
-function evalNodeResidual(
- node: CompiledNode,
+interface NodeResidual {
+ readonly text: string;
+ readonly hadSegments: boolean;
+ /** Heredoc operators still present in `text`; their bodies must follow the line. */
+ readonly heredocs: readonly HeredocBody[];
+}
+
+/** Rebuilds `text` with each subshell span replaced by its residual; `surviving` lists the non-empty ones. */
+function rebuildSubshells(
+ text: string,
+ subs: readonly CompiledSubshell[],
  exempted: readonly boolean[],
-): { text: string; hadSegments: boolean } {
+): { text: string; surviving: string[]; hadSegments: boolean } {
+ let out = "";
+ let pos = 0;
+ let hadSegments = false;
+ const surviving: string[] = [];
+ for (const sub of subs) {
+  const res = evalTreeResidual(sub.tree, exempted);
+  if (res.hadSegments) hadSegments = true;
+  const wrapped = sub.open + res.text + (res.endedWithHeredoc && res.text !== "" ? "\n" : "") + sub.close;
+  out += text.slice(pos, sub.start) + wrapped;
+  if (res.text !== "") surviving.push(wrapped);
+  pos = sub.end;
+ }
+ return { text: out + text.slice(pos), surviving, hadSegments };
+}
+
+function evalNodeResidual(node: CompiledSegmentNode, exempted: readonly boolean[]): NodeResidual {
  if (node.kind === "group") {
   const inner = evalTreeResidual(node.inner, exempted);
-  if (inner.text === "") return { text: "", hadSegments: inner.hadSegments };
-  return { text: `${node.open}${inner.text}${node.close}`, hadSegments: inner.hadSegments };
+  if (inner.text === "") return { text: "", hadSegments: inner.hadSegments, heredocs: [] };
+  const closer = inner.endedWithHeredoc ? "\n" + node.close : node.close;
+  return { text: `${node.open}${inner.text}${closer}`, hadSegments: inner.hadSegments, heredocs: [] };
  }
  if (node.kind === "wrapper") {
   const inner = evalTreeResidual(node.inner, exempted);
   const outerEx = node.outerSegIdx >= 0 && Boolean(exempted[node.outerSegIdx]);
-  const selfHad = node.outerSegIdx >= 0 || inner.hadSegments || node.outerSubshells.some((s) => evalTreeResidual(s.tree, exempted).hadSegments);
+  const outerSubs = rebuildSubshells("", node.outerSubshells, exempted);
+  const selfHad = node.outerSegIdx >= 0 || inner.hadSegments || outerSubs.hadSegments;
   if (inner.hadSegments) {
-   if (inner.text === "") {
-    const survivingSubs = node.outerSubshells
-     .map((s) => {
-      const subText = evalTreeResidual(s.tree, exempted).text;
-      return subText !== "" ? `${s.open}${subText}${s.close}` : "";
-     })
-     .filter(Boolean);
-    return { text: survivingSubs.join(" "), hadSegments: selfHad };
-   }
-   if (outerEx) return { text: inner.text, hadSegments: selfHad };
-   return { text: `${node.prefixText} "${escapeDouble(inner.text)}"${node.suffixText}`, hadSegments: selfHad };
+   if (inner.text === "") return { text: outerSubs.surviving.join(" "), hadSegments: selfHad, heredocs: [] };
+   if (outerEx) return { text: inner.text, hadSegments: selfHad, heredocs: [] };
+   return { text: `${node.prefixText} "${escapeDouble(inner.text)}"${node.suffixText}`, hadSegments: selfHad, heredocs: [] };
   }
-  if (outerEx) return { text: "", hadSegments: selfHad };
-  return { text: node.rawText, hadSegments: selfHad };
+  if (outerEx) return { text: "", hadSegments: selfHad, heredocs: [] };
+  return { text: node.rawText, hadSegments: selfHad, heredocs: node.heredocs };
  }
  // leaf
- const subsHad = node.subshells.some((s) => evalTreeResidual(s.tree, exempted).hadSegments);
- const selfHad = node.segIdx >= 0 || subsHad;
+ const subs = rebuildSubshells(node.rawText, node.subshells, exempted);
  if (node.segIdx >= 0 && exempted[node.segIdx]) {
-  const survivingSubs = node.subshells
-   .map((s) => {
-    const subText = evalTreeResidual(s.tree, exempted).text;
-    return subText !== "" ? `${s.open}${subText}${s.close}` : "";
-   })
-   .filter(Boolean);
-  return { text: survivingSubs.join(" "), hadSegments: true };
+  return { text: subs.surviving.join(" "), hadSegments: true, heredocs: [] };
  }
- if (node.subshells.length === 0) return { text: node.rawText, hadSegments: selfHad };
- let out = "";
- let pos = 0;
- for (const sub of node.subshells) {
-  const subText = evalTreeResidual(sub.tree, exempted).text;
-  out += node.rawText.slice(pos, sub.start) + sub.open + subText + sub.close;
-  pos = sub.end;
+ return { text: subs.text, hadSegments: node.segIdx >= 0 || subs.hadSegments, heredocs: node.heredocs };
+}
+
+/**
+ * Bodies follow the line holding their operator. A body is dropped with an exempted/rebuilt owner,
+ * but its surviving command substitutions stay (as bare `$(...)`).
+ */
+function evalHeredocResidual(
+ node: CompiledHeredocNode,
+ exempted: readonly boolean[],
+ survivors: ReadonlySet<HeredocBody>,
+): { text: string; hadSegments: boolean } {
+ const parts: string[] = [];
+ let hadSegments = false;
+ for (const item of node.items) {
+  const res = rebuildSubshells(item.ref.body, item.subshells, exempted);
+  if (res.hadSegments) hadSegments = true;
+  if (!survivors.has(item.ref)) parts.push(...res.surviving);
+  else if (res.text !== "") parts.push(res.text);
  }
- out += node.rawText.slice(pos);
- return { text: out, hadSegments: selfHad };
+ return { text: parts.join("\n"), hadSegments };
 }
 
 function evalTreeResidual(
  tree: CompiledTree,
  exempted: readonly boolean[],
-): { text: string; hadSegments: boolean; tailCollapsed: boolean } {
+): { text: string; hadSegments: boolean; tailCollapsed: boolean; endedWithHeredoc: boolean } {
  let out = "";
  let first = true;
  let hadSegments = false;
  let tailCollapsed = false;
+ let afterBody = false;
+ const survivors = new Set<HeredocBody>();
 
  for (const node of tree.nodes) {
+  if (node.kind === "heredoc") {
+   const res = evalHeredocResidual(node, exempted, survivors);
+   if (res.hadSegments) hadSegments = true;
+   if (res.text === "") continue;
+   out = first ? res.text : out + "\n" + res.text;
+   first = false;
+   afterBody = true;
+   continue;
+  }
   const res = evalNodeResidual(node, exempted);
   if (res.hadSegments) hadSegments = true;
   tailCollapsed = res.hadSegments && res.text === "";
   if (res.text === "") continue;
+  for (const h of res.heredocs) survivors.add(h);
   if (first) {
    out = res.text;
    first = false;
   } else {
-   const sep = node.sepBefore;
+   const sep = afterBody ? "\n" : node.sepBefore;
    if (sep === "\n") out += "\n" + res.text;
    else if (sep === "") out += " " + res.text;
    else out += " " + sep + " " + res.text;
   }
+  afterBody = false;
  }
 
  if (tree.trailingMalformed) {
   if (first) {
    out = tree.trailingMalformed;
   } else {
-   const sep = tree.trailingSep;
+   const sep = afterBody ? "\n" : tree.trailingSep;
    if (sep === "\n") out += "\n" + tree.trailingMalformed;
    else if (sep === "") out += " " + tree.trailingMalformed;
    else out += " " + sep + " " + tree.trailingMalformed;
   }
   tailCollapsed = false;
+  afterBody = false;
  }
 
- return { text: out, hadSegments, tailCollapsed };
+ return { text: out, hadSegments, tailCollapsed, endedWithHeredoc: afterBody };
 }
 
 export function parseShellSegments(command: string): ParsedShell {
@@ -874,6 +1143,8 @@ export function parseShellSegments(command: string): ParsedShell {
     for (const s of node.outerSubshells) collectWrappers(s.tree);
    } else if (node.kind === "group") {
     collectWrappers(node.inner);
+   } else if (node.kind === "heredoc") {
+    for (const item of node.items) for (const s of item.subshells) collectWrappers(s.tree);
    } else {
     for (const s of node.subshells) collectWrappers(s.tree);
    }

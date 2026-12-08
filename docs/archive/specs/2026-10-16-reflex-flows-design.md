@@ -282,7 +282,7 @@ Journal the latest verdict with `gate journal`.
 ## passed
 when: verdict=PASS, journal=current
 terminal: done
-PASS published and journaled. The PASS comment hands off to Steward.
+PASS published and journaled. The PASS comment hands off to the landing step.
 
 ## held
 when: verdict=HOLD, journal=current
@@ -349,7 +349,7 @@ A step with `run: <flow>` activates the child when the parent step becomes curre
 
 A flow may declare `## emits` lines, `<terminal-step>: <fact>=<value>`: facts it guarantees the system of record holds when that step is reached. The checker proves each line from the step's own guard (for example, `passed: verdict=PASS`).
 
-A pipeline file (`pipeline: 1` frontmatter) lists seat flows and links: `gate.verdict -> land.verdict`. Its `## never` lines are checked as E5 against the consuming flow, for example `land#merge when verdict!=PASS`. Pipeline checks are: per-flow checks, linked value sets compatible (emitter ⊆ consumer), and pipeline invariants on consumers. The merge-without-PASS in #2499 becomes a load error in the Steward flow.
+A pipeline file (`pipeline: 1` frontmatter) lists seat flows and links: `gate.verdict -> land.verdict`. Its `## never` lines are checked as E5 against the consuming flow, for example `land#merge when verdict!=PASS`. Pipeline checks are: per-flow checks, linked value sets compatible (emitter ⊆ consumer), and pipeline invariants on consumers. The merge-without-PASS becomes a load error in the landing flow.
 
 Ceiling: a pipeline proves the contracts line up. It does not prove that seat A's comment reaches seat B's census; that path is the system of record.
 

@@ -15,6 +15,7 @@ import {
  learnedDirOf,
  parsePackManifest,
  parseReflex,
+ parseSubagentBinding,
  REFLEX_VERSION,
  validatePackDependencies,
 } from "../core/index.ts";
@@ -29,6 +30,7 @@ import {
  spendKeyOf,
  type Entry,
 } from "../hooks/journal.ts";
+import { getHostDescriptor, HOST_REGISTRY, implementedHosts } from "../hosts/registry.ts";
 import {
  CODEX_TOOL_INPUT_OPTIONS,
  collectToolTargets,
@@ -40,6 +42,7 @@ import { createFlowRuntime, type FlowEvent } from "../runtime/index.ts";
 import {
  DEFAULT_CONFIG,
  DEFAULT_FIELD,
+ KNOWN_HOSTS,
  type ActiveFlowRef,
  type Config,
  type Flow,
@@ -72,7 +75,7 @@ const TRACE_OPTIONS: readonly CliOptionSpec[] = [
  { name: "env", type: "string", valueName: "<name>", description: "Environment tag for when: env:<name> (overrides REFLEX_ENV)." },
  { name: "dir", type: "string", valueName: "<path>", description: "Project directory (default: cwd)." },
  { name: "home", type: "string", valueName: "<dir>", description: "Reflex home directory override." },
- { name: "host", type: "string", valueName: "<host>", choices: ["auto", "claude-code", "codex", "pi", "omp"] as const, description: "Host dialect for tool normalization and session lookup (default: auto)." },
+ { name: "host", type: "string", valueName: "<host>", choices: ["auto", ...KNOWN_HOSTS] as const, description: "Host dialect for tool normalization and session lookup (default: auto)." },
  { name: "session", type: "string", valueName: "<id>", description: "Session ID for holdout, once: session, and flow snapshot state." },
  { name: "trace", type: "string", valueName: "<file.jsonl>", description: "Replay a JSONL transcript file step-by-step." },
 ];
@@ -277,7 +280,7 @@ function normalizeTool(host: string, name: string): string {
   if (aliases !== "unknown" && Object.hasOwn(aliases, name)) return aliases[name]!;
   return name;
  }
- for (const cand of ["claude-code", "codex"] as const) {
+ for (const cand of KNOWN_HOSTS) {
   const aliases = hostProfile(cand).toolAliases;
   if (aliases !== "unknown" && Object.hasOwn(aliases, name)) return aliases[name]!;
  }
@@ -338,22 +341,32 @@ interface SessionState {
  paused: boolean;
 }
 
+function journalBackendsForTrace(host: string): { stateDir: string; prefix: string }[] {
+ const registered = implementedHosts()
+  .map((id) => HOST_REGISTRY[id])
+  .filter((d): d is NonNullable<typeof d> => Boolean(d?.stateDir && d.journalPrefix));
+ if (host !== "auto") {
+  const match = registered.find((d) => d.id === host) ?? getHostDescriptor(host);
+  return match?.stateDir && match.journalPrefix ? [{ stateDir: match.stateDir, prefix: match.journalPrefix }] : [];
+ }
+ return registered.map((d) => ({ stateDir: d.stateDir!, prefix: d.journalPrefix! }));
+}
+
 function readSessionState(home: string, host: string, session: string | undefined, envPause: boolean): SessionState {
- const hosts: ("claude-code" | "codex")[] = host === "claude-code" || host === "codex" ? [host] : ["claude-code", "codex"];
- const paused = envPause || hosts.some((h) => existsSync(pausedFlag(home, h)));
+ const backends = journalBackendsForTrace(host);
+ const paused = envPause || backends.some((b) => existsSync(pausedFlag(home, b.stateDir)));
  const spent = new Set<string>();
  const allEntries: Entry[] = [];
  let toolCalls = 0;
 
  if (session) {
-  for (const h of hosts) {
-   const jPath = journalPath(home, session, h);
+  for (const b of backends) {
+   const jPath = journalPath(home, session, b.stateDir);
    if (!existsSync(jPath)) continue;
    const entries = readJournal(jPath);
    allEntries.push(...entries);
    for (const key of readSpentSession(entries)) spent.add(key);
-   const prefix = h === "claude-code" ? "dev.reflex.cc" : "dev.reflex.codex";
-   const types = journalTypes(prefix);
+   const types = journalTypes(b.prefix);
    for (const e of entries) {
     if (e.customType === types.call) toolCalls++;
    }
@@ -743,12 +756,15 @@ function replayJsonlTrace(opts: {
  session?: string;
  host: string;
  paused: boolean;
+ /** `--sub`: every event is subagent-scoped for flows, as if each row carried `"sub": true`. */
+ sub: boolean;
  kind?: string;
  model?: string;
  envName?: string;
  profile: KindProfile | undefined;
 }): {
  steps: { index: number; event: ReflexEvent; signal: Signal; fired: TraceRuleDecision[]; skipped: TraceRuleDecision[]; flowBlock?: string }[];
+ flows: TraceFlowEntry[];
  errors: ReflexError[];
  summary: { events: number; fired: number; skipped: number; flowBlocks: number };
 } {
@@ -768,17 +784,37 @@ function replayJsonlTrace(opts: {
  const activeFlowDefs = filterFlowsByProfile(opts.loaded.flows, opts.home, opts.profile);
  const flowEvents: FlowEvent[] = [];
  let calls = 0;
- const rt = createFlowRuntime({
-  log: (r) => flowEvents.push(r),
-  persist: () => {},
-  notify: () => {},
-  config: () => opts.config,
-  toolCalls: () => calls,
-  paused: () => opts.paused,
-  isSub: () => false,
-  runtimeContext: () => ({ kind: opts.kind, model: opts.model, env: opts.envName }),
- });
- rt.sync(activeFlowDefs);
+ // Live hosts run main-scope flows in the main session and `when: sub` flows in subagent sessions; replay keeps one runtime per scope and routes each event by its sub flag.
+ const subInheritedFlowKeys = new Set<string>(opts.profile?.flows ?? []);
+ const makeRuntime = (isSub: boolean) => {
+  const runtime = createFlowRuntime({
+   log: (r) => flowEvents.push(r),
+   persist: () => {},
+   notify: () => {},
+   config: () => opts.config,
+   toolCalls: () => calls,
+   paused: () => opts.paused,
+   isSub: () => isSub,
+   ...(isSub ? { inherited: () => subInheritedFlowKeys } : {}),
+   runtimeContext: () => ({ kind: opts.kind, model: opts.model, env: opts.envName }),
+  });
+  runtime.sync(activeFlowDefs);
+  if (opts.profile?.flows?.length) runtime.activateProfileFlows(opts.profile.flows);
+  return runtime;
+ };
+ const mainRt = makeRuntime(false);
+ const subRt = makeRuntime(true);
+ const scopeSeen = { main: false, sub: false };
+
+ const applySubagentBindText = (text: string | undefined): void => {
+  if (!text) return;
+  const parsedBind = parseSubagentBinding(text, opts.osHome);
+  if (!parsedBind || parsedBind.invalid || parsedBind.flows.length === 0) return;
+  const inheritedKeys = parsedBind.flows.map((f) => `${f.scope}/${f.id}`);
+  for (const key of inheritedKeys) subInheritedFlowKeys.add(key);
+  subRt.sync(activeFlowDefs);
+  subRt.activateInherited(inheritedKeys);
+ };
 
  const steps: { index: number; event: ReflexEvent; signal: Signal; fired: TraceRuleDecision[]; skipped: TraceRuleDecision[]; flowBlock?: string }[] = [];
  const toolById = new Map<string, string>();
@@ -788,26 +824,37 @@ function replayJsonlTrace(opts: {
  const toolHistory: string[] = [];
 
  const runSignal = (idx: number, signal: Signal, callId?: string, isError = false) => {
-  const flowExtra = flowExtraFromSignal(signal);
+  const isSub = opts.sub || signal.fields.sub === "1";
+  scopeSeen[isSub ? "sub" : "main"] = true;
+  const effectiveSignal: Signal =
+   isSub && signal.fields.sub !== "1"
+    ? { ...signal, fields: { ...signal.fields, sub: "1" } }
+    : signal;
+  const rt = isSub ? subRt : mainRt;
+  const flowExtra = flowExtraFromSignal(effectiveSignal);
   let flowBlock: string | undefined;
-  if (signal.event === "prompt") {
-   rt.start("prompt", signal.fields);
+  if (effectiveSignal.event === "prompt") {
+   if (isSub) applySubagentBindText(effectiveSignal.fields.text);
+   rt.start("prompt", effectiveSignal.fields);
    rt.stepText();
-  } else if (signal.event === "tool") {
+  } else if (effectiveSignal.event === "tool") {
    calls++;
-   rt.start("tool", signal.fields, flowExtra);
-   flowBlock = rt.guardTool(signal.fields, callId, flowExtra);
+   if (!isSub && /^(?:task|agent|invoke_subagent)$/i.test(effectiveSignal.fields.tool ?? "")) {
+    applySubagentBindText(effectiveSignal.fields.content);
+   }
+   rt.start("tool", effectiveSignal.fields, flowExtra);
+   flowBlock = rt.guardTool(effectiveSignal.fields, callId, flowExtra);
    rt.stepText();
-  } else if (signal.event === "result") {
-   rt.start("result", signal.fields);
-   rt.result(callId, signal.fields.text ?? "", isError);
+  } else if (effectiveSignal.event === "result") {
+   rt.start("result", effectiveSignal.fields);
+   rt.result(callId, effectiveSignal.fields.text ?? "", isError);
    rt.stepText();
-  } else if (signal.event === "stop") {
+  } else if (effectiveSignal.event === "stop") {
    flowBlock = rt.stop();
   }
 
   const res = traceSingleSignal({
-   signal,
+   signal: effectiveSignal,
    loaded: opts.loaded,
    whenFilteredReflexes: opts.whenFilteredReflexes,
    project: opts.project,
@@ -836,8 +883,8 @@ function replayJsonlTrace(opts: {
 
   steps.push({
    index: idx,
-   event: signal.event,
-   signal,
+   event: effectiveSignal.event,
+   signal: effectiveSignal,
    fired: res.decisions.filter((d) => d.status === "fired"),
    skipped: res.decisions.filter((d) => d.status === "skipped"),
    ...(flowBlock ? { flowBlock } : {}),
@@ -845,8 +892,8 @@ function replayJsonlTrace(opts: {
  };
 
  let idx = 0;
- const hookDialect = opts.host === "codex" ? "codex" : "claude-code";
- const toolInputOpts = opts.host === "codex" ? CODEX_TOOL_INPUT_OPTIONS : undefined;
+ const hookDialect = opts.host === "auto" ? "claude-code" : opts.host;
+ const toolInputOpts = getHostDescriptor(hookDialect)?.toolInputOptions ?? (hookDialect === "codex" ? CODEX_TOOL_INPUT_OPTIONS : undefined);
  for (const row of rows) {
   if (row.event === "prompt" || row.event === "tool" || row.event === "result" || row.event === "stop") {
    idx++;
@@ -902,8 +949,9 @@ function replayJsonlTrace(opts: {
   if (typeof row.hook_event_name === "string") {
    idx++;
    const he = row.hook_event_name;
+   const rowSub = row.sub ? { sub: "1" } : {};
    if (he === "UserPromptSubmit") {
-    runSignal(idx, { event: "prompt", fields: { text: typeof row.prompt === "string" ? row.prompt : "" } });
+    runSignal(idx, { event: "prompt", fields: { text: typeof row.prompt === "string" ? row.prompt : "", ...rowSub } });
    } else if (he === "PreToolUse" || he === "PostToolUse") {
     const rawTool = typeof row.tool_name === "string" ? row.tool_name : "";
     const fields = extractToolFields(hookDialect, rawTool, row.tool_input, toolInputOpts);
@@ -923,6 +971,7 @@ function replayJsonlTrace(opts: {
       ...fields,
       ...(path !== undefined ? { path } : {}),
       ...(outside !== undefined ? { outside } : {}),
+      ...rowSub,
      };
      const signalPaths = targets.length > 1 ? targets : undefined;
      runSignal(
@@ -935,13 +984,13 @@ function replayJsonlTrace(opts: {
      const isErr = Boolean(row.error || row.is_error || (plainObject(row.tool_response)?.is_error === true));
      runSignal(
       idx,
-      { event: "result", fields: { ...fields, text: resp, ...(isErr ? { error: "1" } : {}) }, ...(args ? { args } : {}) },
+      { event: "result", fields: { ...fields, text: resp, ...(isErr ? { error: "1" } : {}), ...rowSub }, ...(args ? { args } : {}) },
       typeof row.tool_use_id === "string" ? row.tool_use_id : undefined,
       isErr,
      );
     }
    } else if (he === "Stop") {
-    runSignal(idx, { event: "stop", fields: { text: typeof row.last_assistant_message === "string" ? row.last_assistant_message : "" } });
+    runSignal(idx, { event: "stop", fields: { text: typeof row.last_assistant_message === "string" ? row.last_assistant_message : "", ...rowSub } });
    }
    continue;
   }
@@ -973,8 +1022,10 @@ function replayJsonlTrace(opts: {
   if (row.type === "assistant" && row.message) {
    const id = row.message.id;
    if (id !== lastMessage && sawResults) {
-    rt.turn();
-    rt.stepText();
+    const turnRt = opts.sub || row.sub ? subRt : mainRt;
+    turnRt.turn();
+    mainRt.stepText();
+    subRt.stepText();
     sawResults = false;
    }
    lastMessage = id;
@@ -1031,8 +1082,29 @@ function replayJsonlTrace(opts: {
  const totalFired = steps.reduce((a, s) => a + s.fired.length, 0);
  const totalSkipped = steps.reduce((a, s) => a + s.skipped.length, 0);
  const totalFlowBlocks = steps.filter((s) => s.flowBlock !== undefined).length;
+ const flows: TraceFlowEntry[] = [];
+ if (steps.length > 0) {
+  for (const f of activeFlowDefs) {
+   const isSubFlow = f.when.some((c) => c.kind === "sub");
+   const inheritedInSub = !isSubFlow && scopeSeen.sub && subInheritedFlowKeys.has(`${f.scope}/${f.id}`);
+   if (isSubFlow ? scopeSeen.sub : scopeSeen.main || inheritedInSub) continue;
+   flows.push({
+    key: `${f.scope}/${f.id}`,
+    id: f.id,
+    scope: f.scope,
+    path: f.path,
+    state: f.state,
+    status: "skipped",
+    reason: "scope",
+    detail: isSubFlow
+     ? 'scope: sub not entered (no subagent events; mark events "sub": true or pass --sub)'
+     : "scope: main not entered (every event is subagent-scoped)",
+   });
+  }
+ }
  return {
   steps,
+  flows,
   errors: opts.loaded.errors,
   summary: { events: steps.length, fired: totalFired, skipped: totalSkipped, flowBlocks: totalFlowBlocks },
  };
@@ -1161,6 +1233,7 @@ export function registerTraceCommand(registry: CliRegistry): void {
      session,
      host,
      paused: sessionState.paused,
+     sub: isSub,
      kind,
      model,
      envName,
@@ -1184,6 +1257,7 @@ export function registerTraceCommand(registry: CliRegistry): void {
       ...s.skipped.map((d) => `    [SKIP:${d.reason}] ${d.scope}/${d.id} — ${d.detail ?? d.reason}`),
       ...(s.flowBlock ? [`    [FLOW-BLOCK] ${s.flowBlock}`] : []),
      ]),
+     ...replay.flows.map((f) => `  [FLOW-SKIP:${f.reason}] ${f.key} — ${f.detail}`),
      ...replay.errors.map((e) => `  [DIAG] ${e.path}: ${e.message}`),
     ];
     io.stdout(`${lines.join("\n")}\n`);
@@ -1193,12 +1267,13 @@ export function registerTraceCommand(registry: CliRegistry): void {
    // Build Signal for single-event trace
    const rawTool = toolOpt;
    const normTool = rawTool ? normalizeTool(host, rawTool) : undefined;
+   const effectiveHost = host === "auto" ? "claude-code" : host;
    const extracted = parsedArgs && rawTool
     ? extractToolFields(
-     host === "auto" ? "claude-code" : host,
+     effectiveHost,
      rawTool,
      parsedArgs,
-     host === "codex" ? CODEX_TOOL_INPUT_OPTIONS : undefined,
+     getHostDescriptor(effectiveHost)?.toolInputOptions ?? (effectiveHost === "codex" ? CODEX_TOOL_INPUT_OPTIONS : undefined),
     )
     : undefined;
    const command = cmdOpt ?? extracted?.command;

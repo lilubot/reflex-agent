@@ -42,7 +42,7 @@ export function sanitizeClaim(raw: unknown): FlowClaim | undefined {
 /** Safe presence check for a provider hook property, guarding throwing getters or nullish entries. */
 export function hasProviderHook(
  providers: readonly HostProvider[],
- hook: "getClaim" | "beforeBlock" | "observeExternalFlow",
+ hook: "getClaim" | "beforeBlock" | "blockForTool" | "keepBlockedForTurn" | "observeExternalFlow",
 ): boolean {
  for (const p of providers) {
   try {
@@ -71,17 +71,81 @@ export function safeExemptTool(
  return false;
 }
 
-export function notifyOnSignal(
+/** Synchronous tool block marking; a throwing callback is treated as no match (`false`). */
+export function safeBlockForTool(
+ providers: readonly HostProvider[],
+ rule: Reflex,
+ signal: Signal,
+): boolean {
+ for (const p of providers) {
+  try {
+   const blockForTool = p?.blockForTool;
+   if (typeof blockForTool !== "function") continue;
+   if (blockForTool.call(p, rule, signal) === true) return true;
+  } catch {
+   // Treated as no match: a throwing blockForTool does not mark the rule as firing.
+  }
+ }
+ return false;
+}
+
+/** Keep a spent tool block armed for this host turn; any provider throw fails closed (`false`). */
+export function keepBlockedForTurn(
+ providers: readonly HostProvider[],
+ rule: Reflex,
+): boolean {
+ for (const p of providers) {
+  try {
+   const keep = p?.keepBlockedForTurn;
+   if (typeof keep !== "function") continue;
+   if (keep.call(p, rule) === true) return true;
+  } catch {
+   // Fail closed: a throwing hook does not keep a spent rule active.
+  }
+ }
+ return false;
+}
+
+export async function notifyOnSignal(
  providers: readonly HostProvider[],
  signal: Signal,
  rawEvent: unknown,
  ctx: HostProviderContext,
-): void {
+ timeoutMs = DEFAULT_PROVIDER_TIMEOUT_MS,
+): Promise<void> {
  for (const p of providers) {
+  let expired = false;
+  const scopedIsCurrent = () => !expired && ctx.isCurrent();
+  const scopedCtx: HostProviderContext = {
+   ...ctx,
+   isCurrent: scopedIsCurrent,
+   ...(ctx.persist
+    ? {
+       persist: (customType, data) => {
+        if (scopedIsCurrent()) ctx.persist!(customType, data);
+       },
+      }
+    : {}),
+   ...(ctx.warn
+    ? {
+       warn: (message) => {
+        if (scopedIsCurrent()) ctx.warn!(message);
+       },
+      }
+    : {}),
+  };
   try {
    const onSignal = p?.onSignal;
    if (typeof onSignal !== "function") continue;
-   onSignal.call(p, signal, rawEvent, ctx);
+   const pending = onSignal.call(p, signal, rawEvent, scopedCtx);
+   if (pending && typeof (pending as PromiseLike<unknown>).then === "function") {
+    const settled = await runBounded(
+     () => Promise.resolve(pending).then(() => true),
+     timeoutMs,
+     false,
+    );
+    if (!settled) expired = true;
+   }
   } catch { /* provider errors never crash host */ }
  }
 }

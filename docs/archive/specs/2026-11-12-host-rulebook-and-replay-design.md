@@ -5,7 +5,7 @@ PR; R7 implements P2-8a in a second PR. SPEC remains authoritative until each
 implementation lands. Baseline: Reflex `383d202`, supplied by the program context.
 Scope: OMP and Claude Code only; Hermes was removed in #193.
 
-Program: owner ruling 2026-11-12. No changes to packs,
+Program scope (2026-11-12). No changes to packs,
 Director semantics, background-result fact intake, or orchestrator implementation here.
 
 ## Evidence and constraints
@@ -243,8 +243,8 @@ in one PR; no behavior pack changes. Acceptance is unchanged existing host
 behavior on documented profiles, explicit unknown on misses, compile rejection
 of every malformed/ambiguous fixture, matching artifact resolution and existing
 zero-runtime-dependency guards. The orchestrator runs `pnpm check` and the actual
-export command after implementation. Fleet adoption requires a later Reflex
-pin bump; the deployed pin `5de902d` is not evidence that R5 is live.
+export command after implementation. Multi-host adoption requires a later Reflex
+runtime pin bump.
 
 ## R7 — branch, fork, compaction and pause replay (P2-8a)
 
@@ -461,4 +461,4 @@ survives same-branch factory rebuild and rewinds correctly; Claude Code retains
 per-hook replay and global-pause semantics; existing flow/once tests remain
 unchanged except the intentionally fixed OMP pause-rebuild expectation. The
 orchestrator runs `pnpm check` after implementation. Publish through the normal
-bundle and later fleet pin bump; do not call either design deployed at `5de902d`.
+bundle and later runtime pin bump.

@@ -1,0 +1,38 @@
+// Hermes Agent plugin adapter and manifest/bridge installer barrel exports.
+export {
+  envPaused,
+  HERMES_HOOK_EVENTS,
+  HERMES_TOOL_INPUT_OPTIONS,
+  hermesDialect,
+  HOST,
+  installedScript,
+  JOURNAL_DAYS,
+  journalDays,
+  JUDGE_TYPE,
+  judgeEpoch,
+  pausedFlag,
+  reflexHome,
+  runHermesHook,
+  sweepJournals,
+  type EngineHookEvent,
+  type HermesHookEvent,
+  type HookEvent,
+  type HookOptions,
+  type HookOutcome,
+  type HookOutput,
+  type HookProcessResult,
+  type HookProjection,
+} from "./adapter.ts";
+
+export {
+  hermesHome,
+  hermesPluginDir,
+  hermesPluginPython,
+  hermesPluginYaml,
+  installedHermesScript,
+  installHermesPlugin,
+  uninstallHermesPlugin,
+  type HermesInstallOptions,
+  type HermesInstallResult,
+  type HermesSettingsErrorCode,
+} from "./settings.ts";

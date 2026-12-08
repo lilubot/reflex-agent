@@ -4,7 +4,6 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -12,61 +11,27 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { projectKey, sha256 } from "../../src/core/index.ts";
 import { runHook as runClaudeCodeHook } from "../../src/claude-code/hook.ts";
 import { runCliMain } from "../../src/cli/main.ts";
 import { distDir, resolveOsHome, resolveReflexHome } from "../../src/cli/project.ts";
 import { skipWithoutBuild } from "../built-artifact.ts";
+import { createTempSandbox, type TempSandbox } from "../hosts/shared-fixture.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
-const tempRoots: string[] = [];
+const sandboxes: TempSandbox[] = [];
 
 afterAll(() => {
-  for (const dir of tempRoots) {
-    rmSync(dir, { recursive: true, force: true });
+  while (sandboxes.length > 0) {
+    sandboxes.pop()!.cleanup();
   }
 });
 
-function makeSandbox(prefix = "reflex-cli-test-"): {
-  root: string;
-  osHome: string;
-  home: string;
-  repo: string;
-  out: string;
-  env: (extra?: Record<string, string | undefined>) => NodeJS.ProcessEnv;
-} {
-  const root = mkdtempSync(join(tmpdir(), prefix));
-  tempRoots.push(root);
-  const osHome = join(root, "os-home");
-  const home = join(root, "reflex-home");
-  const repo = join(root, "repo");
-  const out = join(root, "out");
-  mkdirSync(osHome, { recursive: true });
-  mkdirSync(home, { recursive: true });
-  mkdirSync(repo, { recursive: true });
-  mkdirSync(out, { recursive: true });
-
-  const env = (extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv => {
-    const merged: NodeJS.ProcessEnv = {
-      ...process.env,
-      HOME: osHome,
-      USERPROFILE: osHome,
-      REFLEX_HOME: home,
-      CLAUDE_CONFIG_DIR: join(osHome, ".claude"),
-      CODEX_HOME: join(osHome, ".codex"),
-      PI_CODING_AGENT_DIR: join(osHome, ".pi", "agent"),
-      OMP_AGENT_DIR: join(osHome, ".omp", "agent"),
-      REFLEX_PAUSED: "",
-    };
-    for (const [k, v] of Object.entries(extra)) {
-      if (v === undefined) delete merged[k];
-      else merged[k] = v;
-    }
-    return merged;
-  };
-  return { root, osHome, home, repo, out, env };
+function makeSandbox(prefix = "reflex-cli-test-"): TempSandbox {
+  const sb = createTempSandbox(prefix);
+  sandboxes.push(sb);
+  return sb;
 }
 
 async function runInProc(
@@ -122,11 +87,11 @@ describe("CLI argument parser, help, version, and exit codes", () => {
     const sb = makeSandbox();
     const ver = await runInProc(["--version"], { cwd: sb.repo, env: sb.env() });
     expect(ver.status).toBe(0);
-    expect(ver.stdout.trim()).toBe("0.2.0");
+    expect(ver.stdout.trim()).toBe("0.3.0");
 
     const verJson = await runInProc(["--version", "--json"], { cwd: sb.repo, env: sb.env() });
     expect(verJson.status).toBe(0);
-    expect(JSON.parse(verJson.stdout)).toEqual({ ok: true, name: "reflex", version: "0.2.0" });
+    expect(JSON.parse(verJson.stdout)).toEqual({ ok: true, name: "reflex", version: "0.3.0" });
 
     const help = await runInProc(["--help"], { cwd: sb.repo, env: sb.env() });
     expect(help.status).toBe(0);
@@ -506,7 +471,7 @@ describe("built dist/reflex-cli.js Node subprocess execution", () => {
     const sb = makeSandbox();
     const ver = runBuiltCli(["--version"], { cwd: sb.repo, env: sb.env() });
     expect(ver.status).toBe(0);
-    expect(ver.stdout.trim()).toBe("0.2.0");
+    expect(ver.stdout.trim()).toBe("0.3.0");
 
     const help = runBuiltCli(["--help"], { cwd: sb.repo, env: sb.env() });
     expect(help.status).toBe(0);
@@ -629,7 +594,7 @@ describe("CLI ergonomics fixes (Iter 2)", () => {
 
     const bareJson = await runInProc(["--json"], { cwd: sb.repo, env: sb.env() });
     expect(bareJson.status).toBe(0);
-    expect(JSON.parse(bareJson.stdout)).toMatchObject({ ok: true, version: "0.2.0" });
+    expect(JSON.parse(bareJson.stdout)).toMatchObject({ ok: true, version: "0.3.0" });
 
     const helpLeading = await runInProc(["--json", "--help"], { cwd: sb.repo, env: sb.env() });
     const helpTrailing = await runInProc(["--help", "--json"], { cwd: sb.repo, env: sb.env() });
@@ -640,7 +605,7 @@ describe("CLI ergonomics fixes (Iter 2)", () => {
 
     const verLeading = await runInProc(["--json", "--version"], { cwd: sb.repo, env: sb.env() });
     expect(verLeading.status).toBe(0);
-    expect(JSON.parse(verLeading.stdout)).toEqual({ ok: true, name: "reflex", version: "0.2.0" });
+    expect(JSON.parse(verLeading.stdout)).toEqual({ ok: true, name: "reflex", version: "0.3.0" });
 
     const helpInitLeading = await runInProc(["--json", "help", "init"], { cwd: sb.repo, env: sb.env() });
     const helpInitTrailing = await runInProc(["help", "init", "--json"], { cwd: sb.repo, env: sb.env() });

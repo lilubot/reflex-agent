@@ -43,12 +43,23 @@ import { runShadowSafety } from "../scripts/compile/shadow-safety.ts";
 import { checkG2Readiness } from "../scripts/compile/g2-readiness.ts";
 import { compiledProvenance } from "../src/loop/dashboard.ts";
 import { trustHashes } from "../src/loop/index.ts";
+import { pausedFlag as antigravityPausedFlag, runAntigravityHook } from "../src/antigravity/adapter.ts";
 import { pausedFlag as codexPausedFlag, runCodexHook } from "../src/codex/adapter.ts";
-import { readJournal } from "../src/hooks/journal.ts";
+import { pausedFlag as hermesPausedFlag, runHermesHook } from "../src/hermes/adapter.ts";
+import { pausedFlag as openclawPausedFlag, runOpenClawHook } from "../src/openclaw/adapter.ts";
+import { journalPath, readJournal } from "../src/hooks/journal.ts";
 import { cleanDirs, fixture, sha, type Cand } from "./scripts/shadow-analyzer-fixture.ts";
 
 const REPO = join(import.meta.dir, "..");
 const DIR = join(REPO, "conformance");
+const replaceRoot = (value: unknown, root: string): unknown => {
+ if (typeof value === "string") return value === "__ROOT__" ? root : value;
+ if (Array.isArray(value)) return value.map((item) => replaceRoot(item, root));
+ if (value && typeof value === "object") {
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, replaceRoot(v, root)]));
+ }
+ return value;
+};
 // Raw UTF-8 bytes, strict decoding, no newline translation; a BOM is kept so it fails JSON.parse instead of vanishing.
 // A blank line is empty or only ASCII space/tab/CR; every other line (a lone U+FEFF or U+0085 included) must parse as JSON.
 const BLANK_LINE = /^[ \t\r]*$/;
@@ -106,6 +117,9 @@ const CORPORA: Record<string, string> = {
  "kinds-and-params.jsonl": "test/conformance.test.ts",
  "pack-manifests.jsonl": "test/conformance.test.ts",
  "codex.jsonl": "test/conformance.test.ts",
+ "antigravity.jsonl": "test/conformance.test.ts",
+ "hermes.jsonl": "test/conformance.test.ts",
+ "openclaw.jsonl": "test/conformance.test.ts",
 };
 const temps: string[] = [];
 // Implicit/default home resolution (REFLEX_HOME, then ~/.reflex via HOME/USERPROFILE) is redirected to one sentinel for
@@ -115,7 +129,17 @@ const sentinel = mkdtempSync(join(tmpdir(), "reflex-conf-sentinel-"));
 const sentinelUser = join(sentinel, "user"); // generic account name: never becomes a username token
 const sentinelReflex = join(sentinel, "reflex-home"); // deliberately not created: any default-home write creates it
 mkdirSync(sentinelUser);
-const HOME_VARS = { REFLEX_HOME: sentinelReflex, HOME: sentinelUser, USERPROFILE: sentinelUser };
+const HOME_VARS = {
+ REFLEX_HOME: sentinelReflex,
+ HOME: sentinelUser,
+ USERPROFILE: sentinelUser,
+ ANTIGRAVITY_CONFIG_DIR: join(sentinelUser, ".gemini", "config"),
+ GEMINI_CONFIG: join(sentinelUser, ".gemini", "config"),
+ GEMINI_CONFIG_DIR: join(sentinelUser, ".gemini", "config"),
+ HERMES_HOME: join(sentinelUser, ".hermes"),
+ OPENCLAW_STATE_DIR: join(sentinelUser, ".openclaw"),
+ OPENCLAW_HOME: sentinelUser,
+};
 beforeAll(() => {
  Object.assign(process.env, HOME_VARS);
 });
@@ -1358,10 +1382,12 @@ describe("conformance: providers", () => {
   beforeBlockPersist?: { customType: string; data: unknown };
   enrichScript?: { text?: string; empty?: boolean; undefined?: boolean; throw?: boolean; hang?: boolean }[];
   persistOnSignal?: { event: string; contains?: string; customType: string; data: unknown };
+  blockForToolWhenCommandIncludes?: string[];
+  keepBlockedForTurn?: boolean;
  };
  type MidFlight = { action: "switch"; sessionId: string } | { action: "branch" };
  type ProviderStep = {
-  event: "prompt" | "tool" | "result" | "stop" | "pause" | "resume" | "switch" | "branch" | "restore";
+  event: "prompt" | "tool" | "result" | "stop" | "pause" | "resume" | "switch" | "branch" | "restore" | "turn";
   fields?: Record<string, string>;
   call?: string;
   isError?: boolean;
@@ -1399,9 +1425,31 @@ describe("conformance: providers", () => {
    stackFrameExt?: Record<string, unknown> | null;
   };
  };
+ type HookAgStep = {
+  event: string;
+  stdin: Record<string, unknown>;
+  observation?: ExternalFlowObservation;
+  expect: {
+   decision?: string | null;
+   reasonContains?: string[];
+   reasonSuffix?: string | null;
+   injectContains?: string[];
+   spentCount?: number;
+   beforeBlockCalls?: number;
+   persistedCustomTypes?: string[];
+   restoredHasCustomType?: string;
+   observedCommand?: string;
+   observedStdoutUndefined?: boolean;
+   observedControlSessionId?: string;
+  };
+ };
+ type HookAgProviderSpec = ProviderSpec & {
+  persistClaimOnPrompt?: { prefix: string; customType: string };
+ };
  type Row =
   | { id: string; kind: "omp"; providerTimeoutMs?: number; files: Record<string, string>; provider: ProviderSpec; steps: ProviderStep[] }
-  | { id: string; kind: "snapshot-restore"; files: Record<string, string>; cases: SnapshotCase[] };
+  | { id: string; kind: "snapshot-restore"; files: Record<string, string>; cases: SnapshotCase[] }
+  | { id: string; kind: "hook-antigravity"; providerTimeoutMs?: number; files: Record<string, string>; provider: HookAgProviderSpec; steps: HookAgStep[] };
 
  replay<Row>("providers.jsonl", (r) => [r.id, r] as const)("%s", async (_id, r) => {
   const home = mkdtempSync(join(tmpdir(), "reflex-conf-prov-home-"));
@@ -1455,6 +1503,150 @@ describe("conformance: providers", () => {
     return;
    }
 
+   if (r.kind === "hook-antigravity") {
+    let beforeBlockCalls = 0;
+    let enrichCalls = 0;
+    let currentObs: ExternalFlowObservation | undefined;
+    const obsCaptures: Array<{ command?: string; stdout?: string; controlSessionId?: string }> = [];
+    let lastRestoredTypes = new Set<string>();
+    let generation = 0;
+    const makeFreshProvider = (): HostProvider => {
+     let localClaim: FlowClaim | undefined;
+     return {
+      id: r.provider.id,
+      getClaim: () => localClaim,
+      exemptTool: (_rule, signal) => {
+       const cmd = signal.fields.command ?? "";
+       if (r.provider.exemptThrowWhenCommandIncludes?.some((needle) => cmd.includes(needle))) throw new Error("exempt boom");
+       return r.provider.exemptWhenCommandIncludes?.some((needle) => cmd.includes(needle)) ?? false;
+      },
+      beforeBlock: async (_rule, _signal, ctx) => {
+       const idx = beforeBlockCalls++;
+       const action = r.provider.beforeBlockScript?.[idx];
+       if (action === "throw") throw new Error("beforeBlock boom");
+       if (action === "hang") return await new Promise<boolean>(() => {});
+       if (action === "allow") {
+        if (r.provider.beforeBlockPersist) ctx.persist?.(r.provider.beforeBlockPersist.customType, r.provider.beforeBlockPersist.data);
+        return true;
+       }
+       return false;
+      },
+      enrichRefusal: async () => {
+       const idx = enrichCalls++;
+       const item = r.provider.enrichScript?.[idx];
+       if (!item) return undefined;
+       if (item.throw) throw new Error("enrich boom");
+       if (item.hang) return await new Promise<string | undefined>(() => {});
+       if (item.undefined) return undefined;
+       if (item.empty) return "";
+       return item.text;
+      },
+      observeExternalFlow: async (flow, _run, ctx) => {
+       if (flow.id !== "ext-watch") return undefined;
+       obsCaptures.push({ command: ctx.command, stdout: ctx.stdout, controlSessionId: ctx.controlSessionId });
+       const obs = currentObs;
+       currentObs = undefined;
+       return obs;
+      },
+      onSignal: (signal, _raw, ctx) => {
+       const pc = r.provider.persistClaimOnPrompt;
+       if (pc && signal.event === "prompt") {
+        const text = signal.fields.text ?? "";
+        if (text.startsWith(pc.prefix)) {
+         const thread = text.slice(pc.prefix.length).trim();
+         if (thread) {
+          localClaim = { thread };
+          ctx.persist?.(pc.customType, { thread });
+         }
+        }
+       }
+      },
+      onRestore: (entries) => {
+       lastRestoredTypes = new Set(entries.map((e) => e.customType).filter((t): t is string => typeof t === "string"));
+       const pc = r.provider.persistClaimOnPrompt;
+       if (pc) {
+        for (const e of entries) {
+         if (e.customType === pc.customType && e.data && typeof e.data === "object" && "thread" in e.data) {
+          const t = (e.data as { thread?: unknown }).thread;
+          if (typeof t === "string" && t) localClaim = { thread: t };
+         }
+        }
+       }
+      },
+     };
+    };
+
+    for (const [i, step] of r.steps.entries()) {
+     currentObs = step.observation;
+     obsCaptures.length = 0;
+     lastRestoredTypes = new Set<string>();
+     let spentCount = 0;
+     const payload = replaceRoot(step.stdin, root) as Record<string, unknown>;
+     const convId = String(payload.conversationId ?? "");
+     const res = await runAntigravityHook(step.event, JSON.stringify(payload), {
+      home,
+      git: () => undefined,
+      providers: [makeFreshProvider()],
+      providerTimeoutMs: r.providerTimeoutMs,
+      now: () => 1_800_000_000_000 + i * 1000,
+      runId: () => `ag-prov-gen-${++generation}`,
+      observe: (proj) => { spentCount = proj.spent.length; },
+     });
+     expect(res.exitCode).toBe(0);
+     const out = res.stdout as Record<string, unknown> | undefined;
+     if (step.expect.decision !== undefined) {
+      expect({ step: i, decision: (out?.decision as string | undefined) ?? null }).toEqual({ step: i, decision: step.expect.decision });
+     }
+     if (step.expect.reasonContains) {
+      const reason = String(out?.reason ?? "");
+      for (const needle of step.expect.reasonContains) expect({ step: i, reason }).toEqual({ step: i, reason: expect.stringContaining(needle) });
+     }
+     if (step.expect.reasonSuffix !== undefined) {
+      const reason = String(out?.reason ?? "");
+      expect({ step: i, endsWith: step.expect.reasonSuffix === null ? reason : reason.endsWith(step.expect.reasonSuffix) }).toEqual({
+       step: i,
+       endsWith: step.expect.reasonSuffix === null ? "" : true,
+      });
+     }
+     if (step.expect.injectContains) {
+      const stepsOut = Array.isArray(out?.injectSteps) ? out.injectSteps : [];
+      const joined = stepsOut.map((s) => JSON.stringify(s)).join("\n");
+      for (const needle of step.expect.injectContains) expect({ step: i, joined }).toEqual({ step: i, joined: expect.stringContaining(needle) });
+     }
+     if (step.expect.spentCount !== undefined) {
+      expect({ step: i, spentCount }).toEqual({ step: i, spentCount: step.expect.spentCount });
+     }
+     if (step.expect.beforeBlockCalls !== undefined) {
+      expect({ step: i, beforeBlockCalls }).toEqual({ step: i, beforeBlockCalls: step.expect.beforeBlockCalls });
+     }
+     if (step.expect.persistedCustomTypes !== undefined) {
+      const jPath = journalPath(home, convId, "antigravity");
+      const customTypes = readJournal(jPath).map((e) => e.customType);
+      for (const ct of step.expect.persistedCustomTypes) {
+       expect({ step: i, has: customTypes.includes(ct) }).toEqual({ step: i, has: true });
+      }
+     }
+     if (step.expect.restoredHasCustomType !== undefined) {
+      expect({ step: i, restored: lastRestoredTypes.has(step.expect.restoredHasCustomType) }).toEqual({ step: i, restored: true });
+     }
+     const captured = obsCaptures.at(-1);
+     if (step.expect.observedCommand !== undefined) {
+      expect({ step: i, command: captured?.command }).toEqual({ step: i, command: step.expect.observedCommand });
+     }
+     if (step.expect.observedStdoutUndefined !== undefined) {
+      expect({ step: i, observed: captured !== undefined }).toEqual({ step: i, observed: true });
+      expect({ step: i, stdoutUndef: captured?.stdout === undefined }).toEqual({
+       step: i,
+       stdoutUndef: step.expect.observedStdoutUndefined,
+      });
+     }
+     if (step.expect.observedControlSessionId !== undefined) {
+      expect({ step: i, sid: captured?.controlSessionId }).toEqual({ step: i, sid: step.expect.observedControlSessionId });
+     }
+    }
+    return;
+   }
+
    let claim: FlowClaim | undefined;
    let beforeBlockCalls = 0;
    let enrichCalls = 0;
@@ -1468,13 +1660,19 @@ describe("conformance: providers", () => {
    const provider: HostProvider = {
     id: r.provider.id,
     getClaim: () => claim,
+    keepBlockedForTurn: r.provider.keepBlockedForTurn === true ? () => true : undefined,
+    blockForTool: (_rule, signal) => {
+     const cmd = signal.fields.command ?? "";
+     return r.provider.blockForToolWhenCommandIncludes?.some((needle) => cmd.includes(needle)) ?? false;
+    },
     exemptTool: (_rule, signal) => {
      const cmd = signal.fields.command ?? "";
      if (r.provider.exemptThrowWhenCommandIncludes?.some((needle) => cmd.includes(needle))) throw new Error("exempt boom");
      return r.provider.exemptWhenCommandIncludes?.some((needle) => cmd.includes(needle)) ?? false;
     },
     beforeBlock: async (_rule, _signal, ctx) => {
-     const action = r.provider.beforeBlockScript?.[beforeBlockCalls++];
+     const idx = beforeBlockCalls++;
+     const action = r.provider.beforeBlockScript?.[idx];
      if (action === "throw") throw new Error("beforeBlock boom");
      if (action === "hang") return await new Promise<boolean>(() => {});
      if (action === "midflight-allow") {
@@ -1490,7 +1688,8 @@ describe("conformance: providers", () => {
      return false;
     },
     enrichRefusal: async () => {
-     const item = r.provider.enrichScript?.[enrichCalls++];
+     const idx = enrichCalls++;
+     const item = r.provider.enrichScript?.[idx];
      if (!item) return undefined;
      if (item.throw) throw new Error("enrich boom");
      if (item.hang) return await new Promise<string | undefined>(() => {});
@@ -1569,6 +1768,7 @@ describe("conformance: providers", () => {
       return host.emit("tool_result", { toolName: step.fields?.tool ?? "bash", toolCallId: step.call, input: step.call === undefined ? undefined : inputs.get(step.call), content: [{ type: "text", text: step.fields?.text ?? "" }], isError: step.isError === true });
      }
      if (step.event === "stop") return host.emit("session_stop", { text: step.fields?.text ?? "" });
+     if (step.event === "turn") return host.emit("turn_start", {});
      if (step.event === "pause" || step.event === "resume") return host.command()!.handler(step.event, host.ctx);
      if (step.event === "branch") { host.useBranch(host.entries()); return host.emit("session_branch", { reason: "branch" }); }
      if (step.event === "restore") return host.emit("session_branch", { reason: "restore" });
@@ -1647,16 +1847,8 @@ describe("conformance: codex", () => {
   steps: CodexStep[];
   expectJournalAbsent?: string[];
   expectLogTools?: string[];
+  expectLogStopTexts?: string[];
   expectSessionHost?: string;
- };
-
- const replaceRoot = (value: unknown, root: string): unknown => {
-  if (typeof value === "string") return value === "__ROOT__" ? root : value;
-  if (Array.isArray(value)) return value.map((item) => replaceRoot(item, root));
-  if (value && typeof value === "object") {
-   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, replaceRoot(v, root)]));
-  }
-  return value;
  };
 
  replay<CodexRow>("codex.jsonl", (r) => [r.id, r] as const)("%s", async (_id, row) => {
@@ -1729,6 +1921,350 @@ describe("conformance: codex", () => {
    if (row.expectLogTools) {
     expect(logs.filter((r): r is Extract<LogRow, { kind: "tool" }> => r.kind === "tool").map((r) => r.tool)).toEqual(
      row.expectLogTools,
+    );
+   }
+   if (row.expectLogStopTexts) {
+    expect(logs.filter((r): r is Extract<LogRow, { kind: "stop" }> => r.kind === "stop").map((r) => r.text)).toEqual(
+     row.expectLogStopTexts,
+    );
+   }
+   if (row.expectSessionHost !== undefined) {
+    const sess = logs.find((r): r is Extract<LogRow, { kind: "session" }> => r.kind === "session");
+    expect(sess?.host).toBe(row.expectSessionHost);
+   }
+  } finally {
+   if (prevPaused === undefined) delete process.env.REFLEX_PAUSED;
+   else process.env.REFLEX_PAUSED = prevPaused;
+  }
+ });
+});
+
+describe("conformance: antigravity", () => {
+ type AntigravityStep = {
+  event: string;
+  stdin: Record<string, unknown> | string;
+  edit?: Record<string, string | null>;
+  expect: {
+   exitCode: number;
+   stdout: Record<string, unknown> | null;
+   stderr?: string | null;
+   stderrContains?: string[];
+  };
+ };
+ type AntigravityRow = {
+  id: string;
+  files?: Record<string, string>;
+  projectFiles?: Record<string, { content: string; trusted?: boolean }>;
+  paused?: boolean;
+  envPaused?: string;
+  steps: AntigravityStep[];
+  expectJournalAbsent?: string[];
+  expectLogTools?: string[];
+  expectLogStopTexts?: string[];
+  expectSessionHost?: string;
+ };
+
+ replay<AntigravityRow>("antigravity.jsonl", (r) => [r.id, r] as const)("%s", async (_id, row) => {
+  const home = mkdtempSync(join(tmpdir(), "reflex-conf-ag-home-"));
+  const root = mkdtempSync(join(tmpdir(), "reflex-conf-ag-root-"));
+  temps.push(home, root);
+  const prevPaused = process.env.REFLEX_PAUSED;
+  if (row.envPaused !== undefined) process.env.REFLEX_PAUSED = row.envPaused;
+  try {
+   for (const [rel, content] of Object.entries(row.files ?? {})) {
+    const dest = join(home, rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, content, "utf8");
+   }
+   const trustedHashes: string[] = [];
+   for (const [rel, spec] of Object.entries(row.projectFiles ?? {})) {
+    const dest = join(root, ".reflex", rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, spec.content, "utf8");
+    if (spec.trusted) trustedHashes.push(sha256(spec.content));
+   }
+   if (trustedHashes.length > 0) trustHashes(home, trustedHashes);
+   if (row.paused) {
+    const flag = antigravityPausedFlag(home);
+    mkdirSync(dirname(flag), { recursive: true });
+    writeFileSync(flag, "", "utf8");
+   }
+
+   for (const [i, step] of row.steps.entries()) {
+    for (const [rel, content] of Object.entries(step.edit ?? {})) {
+     const dest = join(home, rel);
+     if (content === null) rmSync(dest, { force: true });
+     else {
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, content, "utf8");
+     }
+    }
+    const rawStdin = typeof step.stdin === "string" ? step.stdin : JSON.stringify(replaceRoot(step.stdin, root));
+    const res = await runAntigravityHook(step.event, rawStdin, { home, git: () => undefined });
+    expect({ step: i, exitCode: res.exitCode }).toEqual({ step: i, exitCode: step.expect.exitCode });
+    expect({ step: i, stdout: res.stdout ?? null }).toEqual({ step: i, stdout: step.expect.stdout });
+    if (step.expect.stderr !== undefined) {
+     expect({ step: i, stderr: res.stderr ?? null }).toEqual({ step: i, stderr: step.expect.stderr });
+    }
+    if (step.expect.stderrContains) {
+     for (const needle of step.expect.stderrContains) {
+      expect(res.stderr ?? "").toContain(needle);
+     }
+    }
+   }
+
+   if (row.expectJournalAbsent) {
+    const sessDir = join(home, "antigravity", "sessions");
+    const entries = existsSync(sessDir)
+     ? readdirSync(sessDir)
+        .filter((f) => f.endsWith(".jsonl"))
+        .flatMap((f) => readJournal(join(sessDir, f)))
+     : [];
+    for (const customType of row.expectJournalAbsent) {
+     expect(entries.some((e) => e.customType === customType)).toBe(false);
+    }
+   }
+
+   const logDir = join(home, "log");
+   const logs: LogRow[] = existsSync(logDir)
+    ? readdirSync(logDir)
+       .filter((f) => f.endsWith(".jsonl"))
+       .flatMap((f) => readFileSync(join(logDir, f), "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l) as LogRow))
+    : [];
+   if (row.expectLogTools) {
+    expect(logs.filter((r): r is Extract<LogRow, { kind: "tool" }> => r.kind === "tool").map((r) => r.tool)).toEqual(
+     row.expectLogTools,
+    );
+   }
+   if (row.expectLogStopTexts) {
+    expect(logs.filter((r): r is Extract<LogRow, { kind: "stop" }> => r.kind === "stop").map((r) => r.text)).toEqual(
+     row.expectLogStopTexts,
+    );
+   }
+   if (row.expectSessionHost !== undefined) {
+    const sess = logs.find((r): r is Extract<LogRow, { kind: "session" }> => r.kind === "session");
+    expect(sess?.host).toBe(row.expectSessionHost);
+   }
+  } finally {
+   if (prevPaused === undefined) delete process.env.REFLEX_PAUSED;
+   else process.env.REFLEX_PAUSED = prevPaused;
+  }
+ });
+});
+
+describe("conformance: hermes", () => {
+ type HermesStep = {
+  event: string;
+  stdin: Record<string, unknown> | string;
+  edit?: Record<string, string | null>;
+  expect: {
+   exitCode: number;
+   stdout: Record<string, unknown> | null;
+   stderr?: string | null;
+   stderrContains?: string[];
+  };
+ };
+ type HermesRow = {
+  id: string;
+  files?: Record<string, string>;
+  projectFiles?: Record<string, { content: string; trusted?: boolean }>;
+  paused?: boolean;
+  envPaused?: string;
+  steps: HermesStep[];
+  expectJournalAbsent?: string[];
+  expectLogTools?: string[];
+  expectLogStopTexts?: string[];
+  expectSessionHost?: string;
+ };
+
+ replay<HermesRow>("hermes.jsonl", (r) => [r.id, r] as const)("%s", async (_id, row) => {
+  const home = mkdtempSync(join(tmpdir(), "reflex-conf-hm-home-"));
+  const root = mkdtempSync(join(tmpdir(), "reflex-conf-hm-root-"));
+  temps.push(home, root);
+  const prevPaused = process.env.REFLEX_PAUSED;
+  if (row.envPaused !== undefined) process.env.REFLEX_PAUSED = row.envPaused;
+  try {
+   for (const [rel, content] of Object.entries(row.files ?? {})) {
+    const dest = join(home, rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, content, "utf8");
+   }
+   const trustedHashes: string[] = [];
+   for (const [rel, spec] of Object.entries(row.projectFiles ?? {})) {
+    const dest = join(root, ".reflex", rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, spec.content, "utf8");
+    if (spec.trusted) trustedHashes.push(sha256(spec.content));
+   }
+   if (trustedHashes.length > 0) trustHashes(home, trustedHashes);
+   if (row.paused) {
+    const flag = hermesPausedFlag(home);
+    mkdirSync(dirname(flag), { recursive: true });
+    writeFileSync(flag, "", "utf8");
+   }
+
+   for (const [i, step] of row.steps.entries()) {
+    for (const [rel, content] of Object.entries(step.edit ?? {})) {
+     const dest = join(home, rel);
+     if (content === null) rmSync(dest, { force: true });
+     else {
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, content, "utf8");
+     }
+    }
+    const rawStdin = typeof step.stdin === "string" ? step.stdin : JSON.stringify(replaceRoot(step.stdin, root));
+    const res = await runHermesHook(step.event, rawStdin, { home, git: () => undefined });
+    expect({ step: i, exitCode: res.exitCode }).toEqual({ step: i, exitCode: step.expect.exitCode });
+    expect({ step: i, stdout: res.stdout ?? null }).toEqual({ step: i, stdout: step.expect.stdout });
+    if (step.expect.stderr !== undefined) {
+     expect({ step: i, stderr: res.stderr ?? null }).toEqual({ step: i, stderr: step.expect.stderr });
+    }
+    if (step.expect.stderrContains) {
+     for (const needle of step.expect.stderrContains) {
+      expect(res.stderr ?? "").toContain(needle);
+     }
+    }
+   }
+
+   if (row.expectJournalAbsent) {
+    const sessDir = join(home, "hermes", "sessions");
+    const entries = existsSync(sessDir)
+     ? readdirSync(sessDir)
+        .filter((f) => f.endsWith(".jsonl"))
+        .flatMap((f) => readJournal(join(sessDir, f)))
+     : [];
+    for (const customType of row.expectJournalAbsent) {
+     expect(entries.some((e) => e.customType === customType)).toBe(false);
+    }
+   }
+
+   const logDir = join(home, "log");
+   const logs: LogRow[] = existsSync(logDir)
+    ? readdirSync(logDir)
+       .filter((f) => f.endsWith(".jsonl"))
+       .flatMap((f) => readFileSync(join(logDir, f), "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l) as LogRow))
+    : [];
+   if (row.expectLogTools) {
+    expect(logs.filter((r): r is Extract<LogRow, { kind: "tool" }> => r.kind === "tool").map((r) => r.tool)).toEqual(
+     row.expectLogTools,
+    );
+   }
+   if (row.expectLogStopTexts) {
+    expect(logs.filter((r): r is Extract<LogRow, { kind: "stop" }> => r.kind === "stop").map((r) => r.text)).toEqual(
+     row.expectLogStopTexts,
+    );
+   }
+   if (row.expectSessionHost !== undefined) {
+    const sess = logs.find((r): r is Extract<LogRow, { kind: "session" }> => r.kind === "session");
+    expect(sess?.host).toBe(row.expectSessionHost);
+   }
+  } finally {
+   if (prevPaused === undefined) delete process.env.REFLEX_PAUSED;
+   else process.env.REFLEX_PAUSED = prevPaused;
+  }
+ });
+});
+
+describe("conformance: openclaw", () => {
+ type OpenClawStep = {
+  event: string;
+  stdin: Record<string, unknown> | string;
+  edit?: Record<string, string | null>;
+  expect: {
+   exitCode: number;
+   stdout: Record<string, unknown> | null;
+   stderr?: string | null;
+   stderrContains?: string[];
+  };
+ };
+ type OpenClawRow = {
+  id: string;
+  files?: Record<string, string>;
+  projectFiles?: Record<string, { content: string; trusted?: boolean }>;
+  paused?: boolean;
+  envPaused?: string;
+  steps: OpenClawStep[];
+  expectJournalAbsent?: string[];
+  expectLogTools?: string[];
+  expectLogStopTexts?: string[];
+  expectSessionHost?: string;
+ };
+
+ replay<OpenClawRow>("openclaw.jsonl", (r) => [r.id, r] as const)("%s", async (_id, row) => {
+  const home = mkdtempSync(join(tmpdir(), "reflex-conf-oc-home-"));
+  const root = mkdtempSync(join(tmpdir(), "reflex-conf-oc-root-"));
+  temps.push(home, root);
+  const prevPaused = process.env.REFLEX_PAUSED;
+  if (row.envPaused !== undefined) process.env.REFLEX_PAUSED = row.envPaused;
+  try {
+   for (const [rel, content] of Object.entries(row.files ?? {})) {
+    const dest = join(home, rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, content, "utf8");
+   }
+   const trustedHashes: string[] = [];
+   for (const [rel, spec] of Object.entries(row.projectFiles ?? {})) {
+    const dest = join(root, ".reflex", rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, spec.content, "utf8");
+    if (spec.trusted) trustedHashes.push(sha256(spec.content));
+   }
+   if (trustedHashes.length > 0) trustHashes(home, trustedHashes);
+   if (row.paused) {
+    const flag = openclawPausedFlag(home);
+    mkdirSync(dirname(flag), { recursive: true });
+    writeFileSync(flag, "", "utf8");
+   }
+
+   for (const [i, step] of row.steps.entries()) {
+    for (const [rel, content] of Object.entries(step.edit ?? {})) {
+     const dest = join(home, rel);
+     if (content === null) rmSync(dest, { force: true });
+     else {
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, content, "utf8");
+     }
+    }
+    const payload = typeof step.stdin === "string" ? step.stdin : replaceRoot(step.stdin, root);
+    const res = await runOpenClawHook(step.event, payload, { home, git: () => undefined });
+    expect({ step: i, exitCode: res.exitCode }).toEqual({ step: i, exitCode: step.expect.exitCode });
+    expect({ step: i, stdout: res.stdout ?? null }).toEqual({ step: i, stdout: step.expect.stdout });
+    if (step.expect.stderr !== undefined) {
+     expect({ step: i, stderr: res.stderr ?? null }).toEqual({ step: i, stderr: step.expect.stderr });
+    }
+    if (step.expect.stderrContains) {
+     for (const needle of step.expect.stderrContains) {
+      expect(res.stderr ?? "").toContain(needle);
+     }
+    }
+   }
+
+   if (row.expectJournalAbsent) {
+    const sessDir = join(home, "openclaw", "sessions");
+    const entries = existsSync(sessDir)
+     ? readdirSync(sessDir)
+        .filter((f) => f.endsWith(".jsonl"))
+        .flatMap((f) => readJournal(join(sessDir, f)))
+     : [];
+    for (const customType of row.expectJournalAbsent) {
+     expect(entries.some((e) => e.customType === customType)).toBe(false);
+    }
+   }
+
+   const logDir = join(home, "log");
+   const logs: LogRow[] = existsSync(logDir)
+    ? readdirSync(logDir)
+       .filter((f) => f.endsWith(".jsonl"))
+       .flatMap((f) => readFileSync(join(logDir, f), "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l) as LogRow))
+    : [];
+   if (row.expectLogTools) {
+    expect(logs.filter((r): r is Extract<LogRow, { kind: "tool" }> => r.kind === "tool").map((r) => r.tool)).toEqual(
+     row.expectLogTools,
+    );
+   }
+   if (row.expectLogStopTexts) {
+    expect(logs.filter((r): r is Extract<LogRow, { kind: "stop" }> => r.kind === "stop").map((r) => r.text)).toEqual(
+     row.expectLogStopTexts,
     );
    }
    if (row.expectSessionHost !== undefined) {

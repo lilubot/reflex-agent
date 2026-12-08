@@ -13,7 +13,12 @@ import {
  runCodexHook,
  sweepJournals,
 } from "../../src/codex/adapter.ts";
-import { main as codexMain } from "../../src/codex/index.ts";
+import {
+ codexHooksJson as indexCodexHooksJson,
+ codexPluginManifest as indexCodexPluginManifest,
+ installedCodexScript as indexInstalledCodexScript,
+ main as codexMain,
+} from "../../src/codex/index.ts";
 import {
  codexHome,
  codexHooksJson,
@@ -895,10 +900,93 @@ describe("Node-targeted ESM bundle & CLI subprocess", () => {
   expect(onlyCtx).toContain('Flow glob-flow, step "step1": Edit tests next.');
  });
 
- test("in-process main import does not auto-run and handles --help", async () => {
+ test("in-process main import does not auto-run, preserves named exports, and handles --help & direct unbundled run", async () => {
   expect(typeof codexMain).toBe("function");
+  expect(indexCodexHooksJson).toBe(codexHooksJson);
+  expect(indexCodexPluginManifest).toBe(codexPluginManifest);
+  expect(indexInstalledCodexScript).toBe(installedCodexScript);
   const code = await codexMain(["--help"]);
   expect(code).toBe(0);
+
+  const direct = spawnSync(process.execPath, [ENTRY, "plugin-json"], { encoding: "utf8" });
+  expect(direct.status).toBe(0);
+  expect(JSON.parse(direct.stdout)).toEqual(codexPluginManifest());
+ });
+
+ test("real-HOME isolation: codexHome, codexHooksPath, and install/uninstall honor env.HOME and never leak to fallback sentinel", () => {
+  const fallbackHome = temp("fallback-home");
+  const fallbackCodexDir = join(resolve(fallbackHome), ".codex");
+  const fallbackCodexHooks = join(fallbackCodexDir, "hooks.json");
+  mkdirSync(fallbackCodexDir, { recursive: true });
+  const sentinelContent = '{"hooks":{"Stop":[]}}\n';
+  writeFileSync(fallbackCodexHooks, sentinelContent, "utf8");
+
+  const fakeHome = temp("fake-home");
+  const expectedDir = join(resolve(fakeHome), ".codex");
+  const expectedHooks = join(expectedDir, "hooks.json");
+  const expectedScript = join(resolve(fakeHome), ".reflex", "runtime", "reflex-hook.js");
+  expect(expectedDir).not.toBe(fallbackCodexDir);
+
+  const isoEnv: NodeJS.ProcessEnv = { HOME: fakeHome, USERPROFILE: fakeHome };
+  expect(codexHome(isoEnv)).toBe(expectedDir);
+  expect(codexHome({ CODEX_HOME: "   ", ...isoEnv })).toBe(expectedDir);
+  expect(codexHooksPath(undefined, isoEnv)).toBe(expectedHooks);
+
+  const expectedScriptJson = JSON.stringify(expectedScript).slice(1, -1);
+  const ins = installCodexHooks({ env: isoEnv });
+  expect(ins.ok).toBe(true);
+  expect(ins.changed).toBe(true);
+  expect(ins.path).toBe(expectedHooks);
+  expect(existsSync(expectedHooks)).toBe(true);
+  expect(readFileSync(expectedHooks, "utf8")).toContain(expectedScriptJson);
+
+  const unins = uninstallCodexHooks({ env: isoEnv });
+  expect(unins.ok).toBe(true);
+  expect(unins.changed).toBe(true);
+  expect(unins.path).toBe(expectedHooks);
+
+  // Mutated process.env.HOME without CODEX_HOME / REFLEX_HOME must resolve inside procFakeHome, never fallbackHome
+  const procFakeHome = temp("proc-fake-home");
+  const procExpectedDir = join(resolve(procFakeHome), ".codex");
+  const procExpectedHooks = join(procExpectedDir, "hooks.json");
+  const prev = {
+   HOME: process.env.HOME,
+   USERPROFILE: process.env.USERPROFILE,
+   CODEX_HOME: process.env.CODEX_HOME,
+   REFLEX_HOME: process.env.REFLEX_HOME,
+  };
+  try {
+   process.env.HOME = fallbackHome;
+   process.env.USERPROFILE = fallbackHome;
+   delete process.env.CODEX_HOME;
+   delete process.env.REFLEX_HOME;
+
+   // Explicit opts.env still isolates away from ambient fallbackHome
+   const scopedDry = installCodexHooks({ env: isoEnv, dryRun: true });
+   expect(scopedDry.ok).toBe(true);
+   expect(scopedDry.path).toBe(expectedHooks);
+
+   process.env.HOME = procFakeHome;
+   process.env.USERPROFILE = procFakeHome;
+
+   expect(codexHome()).toBe(procExpectedDir);
+   expect(codexHooksPath()).toBe(procExpectedHooks);
+
+   const dry = installCodexHooks({ dryRun: true });
+   expect(dry.ok).toBe(true);
+   expect(dry.path).toBe(procExpectedHooks);
+   expect(dry.path.startsWith(resolve(procFakeHome))).toBe(true);
+   expect(dry.diff).toContain(
+    JSON.stringify(join(resolve(procFakeHome), ".reflex", "runtime", "reflex-hook.js")).slice(1, -1),
+   );
+  } finally {
+   for (const [k, v] of Object.entries(prev)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+   }
+  }
+
+  expect(readFileSync(fallbackCodexHooks, "utf8")).toBe(sentinelContent);
  });
 
  test("scripts/smoke-codex.mjs parses cleanly and rejects unknown --only scenario", () => {

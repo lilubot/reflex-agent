@@ -1508,7 +1508,7 @@ export const CASES: E2ECase[] = [
         assertEqual("ledgerHistory" in snap1.run, false);
         assertEqual("ledgerReleased" in snap1.run, false);
         assertDeepEqual(snap1.run.ext, {
-          nima: {
+          host: {
             ledgerId: '["owner","thr_1","k","evt-0"]',
             ledgerMarker: '["owner","thr_1","k","evt-0"]:work',
             ledgerHistory: ['["owner","thr_1","k","evt-0"]:work'],
@@ -1546,7 +1546,7 @@ export const CASES: E2ECase[] = [
         const seenLedgerRun = observedRuns.find((r) => r?.hash === hLedger);
         assertDefined(seenLedgerRun);
         assertDeepEqual(seenLedgerRun.ext, {
-          nima: {
+          host: {
             ledgerId: '["owner","thr_1"]',
             ledgerMarker: '["owner","thr_1"]:work',
             ledgerHistory: ['["owner","thr_1"]:work'],
@@ -1621,13 +1621,13 @@ export const CASES: E2ECase[] = [
         };
         assertEqual("ledgerReleased" in snap3.run, false);
         assertDeepEqual(snap3.run.ext, {
-          nima: { ledgerReleased: true },
+          host: { ledgerReleased: true },
           _reflex: { released: true },
         });
         const childFrameRun = snap3.stack!.frames[1]!.run;
         assertEqual("ledgerId" in childFrameRun, false);
         assertDeepEqual(childFrameRun.ext, {
-          nima: { ledgerId: '["o","t"]', ledgerHistory: ["ok"], ledgerReleased: false },
+          host: { ledgerId: '["o","t"]', ledgerHistory: ["ok"], ledgerReleased: false },
           _reflex: { externalOwned: true },
         });
 
@@ -1816,34 +1816,50 @@ export const CASES: E2ECase[] = [
     area: 2,
     features: ["F-HOST-PROVIDER"],
     wave: "v0.2-target",
-    name: "dist/reflex.js has zero NIMA-hardcoded behavior when no provider is registered",
+    name: "dist/reflex.js has zero hardcoded downstream orchestrator behavior when no provider is registered",
     async run(ctx) {
       const bundlePath = join(ctx.repoRoot, "dist", "reflex.js");
       const bundleSource = readFileSync(bundlePath, "utf8");
       for (const forbidden of [
-        "nima-reflex-ledger",
-        "nima orch",
-        "createNimaProvider",
-        "dev.reflex.nima-attached",
+        "acme-reflex-ledger",
+        "acme orch",
+        "createAcmeProvider",
+        "dev.reflex.acme-attached",
       ]) {
         assertNotContains(
           bundleSource,
           forbidden,
-          `dist/reflex.js must not hardcode NIMA identifier ${forbidden}`,
+          `dist/reflex.js must not hardcode downstream orchestrator identifier ${forbidden}`,
+        );
+      }
+
+      // When the private release scrub policy is present in this checkout, verify dist/reflex.js against it
+      // so actual downstream/internal identifiers cannot be reintroduced without failing this artifact check.
+      const releaseScrubScript = join(ctx.repoRoot, "scripts", "release", "release.mjs");
+      if (existsSync(releaseScrubScript)) {
+        const scrubRes = await runNodeBundle(
+          ctx.repoRoot,
+          join("scripts", "release", "release.mjs"),
+          ["scrub", "--path", bundlePath],
+        );
+        assertEqual(
+          scrubRes.status,
+          0,
+          `dist/reflex.js must pass release scrub policy: ${scrubRes.stdout}${scrubRes.stderr}`,
         );
       }
 
       await ctx.withSandbox(async (sb) => {
-        // User rules/flows simulating NIMA-like commands/receipts without any provider
+        // User rules/flows simulating external orchestrator commands/receipts without any provider
         sb.writeUserFile(
-          "block-nima-orch.md",
+          "block-acme-orch.md",
           [
             "---",
             "on: tool",
-            "match: command~^nima\\s+orch\\s+open",
+            "match: command~^acme\\s+orch\\s+open",
             "do: block",
             "---",
-            "Blocked nima orch open.",
+            "Blocked acme orch open.",
           ].join("\n"),
         );
         sb.writeUserFile(
@@ -1878,7 +1894,7 @@ export const CASES: E2ECase[] = [
             "dispatched: yes",
             "## work",
             "when: dispatched=?",
-            "act: command~^nima-reflex-ledger$",
+            "act: command~^acme-reflex-ledger$",
             "ok: text~^ok$ => dispatched=yes",
             "Wait.",
             "## done",
@@ -1889,12 +1905,12 @@ export const CASES: E2ECase[] = [
         );
 
         const fakeBin = join(sb.root, "fake-bin");
-        const sentinel = join(sb.out, "nima-ledger-invoked.txt");
+        const sentinel = join(sb.out, "acme-ledger-invoked.txt");
         mkdirSync(fakeBin, { recursive: true });
         if (process.platform === "win32") {
-          writeFileSync(join(fakeBin, "nima-reflex-ledger.cmd"), `@echo spawned > "${sentinel}"\r\n`);
+          writeFileSync(join(fakeBin, "acme-reflex-ledger.cmd"), `@echo spawned > "${sentinel}"\r\n`);
         } else {
-          const scriptPath = join(fakeBin, "nima-reflex-ledger");
+          const scriptPath = join(fakeBin, "acme-reflex-ledger");
           writeFileSync(scriptPath, `#!/bin/sh\necho spawned > "${sentinel}"\n`);
           chmodSync(scriptPath, 0o755);
         }
@@ -1910,14 +1926,14 @@ export const CASES: E2ECase[] = [
 
         await omp.prompt("continue thr_1234567890");
         assert(
-          !omp.entries().some((e) => e.customType === "dev.reflex.nima-attached"),
-          "default export must not emit dev.reflex.nima-attached",
+          !omp.entries().some((e) => e.customType === "dev.reflex.acme-attached"),
+          "default export must not emit dev.reflex.acme-attached",
         );
 
-        const blocked = await omp.toolCall("bash", { command: "nima orch open --objective x" });
+        const blocked = await omp.toolCall("bash", { command: "acme orch open --objective x" });
         assert(
           blocked.result && "block" in blocked.result && blocked.result.block === true,
-          "default export must not exempt nima orch open as bootstrap",
+          "default export must not exempt acme orch open as bootstrap",
         );
 
         await omp.toolCall("bash", { command: "work start" }, "w1");
@@ -1929,14 +1945,14 @@ export const CASES: E2ECase[] = [
         );
         assert(
           sb.readLogsOfKind("flow").some((r) => r.event === "reject" && r.reason === "no confirmed claim"),
-          "default export must not extract NIMA session_claim receipts",
+          "default export must not extract custom orchestrator session_claim receipts",
         );
 
-        assertEqual(existsSync(sentinel), false, "default export must never spawn nima-reflex-ledger");
+        assertEqual(existsSync(sentinel), false, "default export must never spawn acme-reflex-ledger");
         assertEqual(
-          omp.execCalls.filter((c) => c.cmd.includes("nima-reflex-ledger")).length,
+          omp.execCalls.filter((c) => c.cmd.includes("acme-reflex-ledger")).length,
           0,
-          "default export must never call pi.exec for nima-reflex-ledger",
+          "default export must never call pi.exec for acme-reflex-ledger",
         );
       });
     },

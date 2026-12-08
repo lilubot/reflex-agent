@@ -3,7 +3,7 @@ import { matchCmd, parseShellSegments, segmentMatchesCmd, type ShellToken } from
 import { matchGlob } from "./glob.ts";
 import { isLearnedStopSource, isOffer } from "./offer.ts";
 import { normalizeRoot, sha256 } from "./project.ts";
-import { DEFAULT_FIELD, type ActiveFlowRef, type ArgsMatcher, type AtomMatcher, type Config, type Fired, type FlowMatcher, type Reflex, type RegexMatcher, type Signal, type Verdict, type WhenClause } from "../types.ts";
+import { DEFAULT_FIELD, type ActiveFlowRef, type ArgsMatcher, type AtomMatcher, type Config, type Fired, type FlowMatcher, type LinesMatcher, type Reflex, type RegexMatcher, type Signal, type Verdict, type WhenClause } from "../types.ts";
 
 // ponytail: fixed 20k cap on matched input; chunked/streaming matching if huge fields ever matter
 export const INPUT_CAP = 20_000;
@@ -46,6 +46,32 @@ function matchArgsDotpath(matcher: ArgsMatcher, args: Record<string, unknown> | 
  };
  if (Array.isArray(cur)) return cur.some(matchScalar);
  return matchScalar(cur);
+}
+
+/** Single pass over the field's non-empty lines: O(lines + chars), each line tested alone (no cross-line backtracking). */
+function matchLines(m: LinesMatcher, value: string): boolean {
+ let text = value;
+ if (value.length > INPUT_CAP) {
+  const cut = value[INPUT_CAP] === "\n" ? INPUT_CAP : value.lastIndexOf("\n", INPUT_CAP - 1);
+  if (cut <= 0) return false;
+  text = value.slice(0, cut);
+ }
+ const seen = m.mode === "repeat" ? new Map<string, number>() : undefined;
+ let hits = 0;
+ for (let start = 0; start <= text.length;) {
+  let end = text.indexOf("\n", start);
+  if (end < 0) end = text.length;
+  if (end > start) {
+   const line = text.slice(start, end);
+   if (m.regex.test(line)) {
+    const n = seen ? (seen.get(line) ?? 0) + 1 : ++hits;
+    if (seen) seen.set(line, n);
+    if (n >= m.min) return true;
+   }
+  }
+  start = end + 1;
+ }
+ return false;
 }
 
 /** Newline-join `lines`, keeping the NEWEST whole lines that fit in `cap` characters. Matchers only test the
@@ -118,6 +144,12 @@ function evalAtom(
  }
  if (atom.kind === "args") {
   return matchArgsDotpath(atom, signal.args);
+ }
+ if (atom.kind === "lines") {
+  const raw = signal.fields[atom.field];
+  if (raw === undefined) return false;
+  if (reflex?.learned && reflex.on === "stop" && raw.length > INPUT_CAP) return false;
+  return matchLines(atom, raw);
  }
  const field = atom.field ?? defaultField;
  if (field === "path") {

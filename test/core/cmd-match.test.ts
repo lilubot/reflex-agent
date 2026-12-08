@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { matchCmd, parseCmdMatcher, parseShellSegments, segmentMatchesCmd } from "../../src/core/cmd-match.ts";
+import { regexMatches } from "../../src/core/evaluate.ts";
+import { parseReflex } from "../../src/core/parse.ts";
 
 describe("cmd-match", () => {
   test("parses valid cmd matchers with pipe token alternation", () => {
@@ -193,5 +195,265 @@ describe("cmd-match", () => {
     expect(parsed.segments).toHaveLength(2);
     expect(parsed.buildResidual?.([true, false])).toBe('env -iS "git push --force"');
     expect(parsed.buildResidual?.([true, true])).toBe("");
+  });
+
+  describe("heredocs", () => {
+    const create = parseCmdMatcher('cmd "gh pr create"');
+    const ready = parseCmdMatcher('cmd "gh pr ready"');
+    if (typeof create === "string" || typeof ready === "string") throw new Error("unexpected");
+    const hits = (cmd: string, m = create): boolean => matchCmd(m, cmd);
+
+    test("quoted heredoc bodies are opaque, including inside $(...) in double quotes", () => {
+      expect(hits('acme issue file --body "$(cat <<\'EOF\'\ngh pr create --base main\nEOF\n)"')).toBe(false);
+      expect(hits("uv run python - <<'PY'\nprint(1)\nrun; gh pr create --base main\nPY")).toBe(false);
+      expect(hits('cat <<"EOF"\ngh pr create\nEOF')).toBe(false);
+      expect(hits("cat <<\\EOF\ngh pr create\nEOF")).toBe(false);
+      expect(hits('cat <<E"O"F\ngh pr create\nEOF')).toBe(false);
+      expect(hits("cat <<'EOF'\n$(gh pr create)\nEOF")).toBe(false);
+      expect(hits("cat <<'EOF'\n`gh pr create`\nEOF")).toBe(false);
+    });
+
+    test("unquoted heredoc bodies are prose except command substitutions", () => {
+      expect(hits("cat <<EOF\ngh pr create\nEOF")).toBe(false);
+      expect(hits("cat <<EOF\n$(gh pr create)\nEOF")).toBe(true);
+      expect(hits("cat <<EOF\n`gh pr create`\nEOF")).toBe(true);
+      expect(hits("cat <<EOF\n\\$(gh pr create)\nEOF")).toBe(false);
+      expect(hits("cat <<EOF\n\\`gh pr create`\nEOF")).toBe(false);
+      expect(hits("cat <<EOF\nrun; don't && gh pr create\nEOF")).toBe(false);
+    });
+
+    test("<<- strips leading tabs from the terminator line only", () => {
+      expect(hits("cat <<-EOF\n\tgh pr create\n\tEOF")).toBe(false);
+      expect(hits("cat <<-EOF\n\tx\n\tEOF\ngh pr create")).toBe(true);
+      expect(hits("cat <<EOF\nx\n\tEOF\ngh pr create")).toBe(false);
+      expect(hits("cat <<-EOF\nx\n  EOF\ngh pr create")).toBe(false);
+    });
+
+    test("commands after the terminator are lexed normally", () => {
+      expect(hits("cat <<EOF\ndon't\nEOF\ngh pr ready 7", ready)).toBe(true);
+      expect(hits("cat <<'EOF'\ndon't\nEOF\ngh pr ready 7", ready)).toBe(true);
+      expect(hits("cat <<A <<B\nx\nA\ny\nB\ngh pr create")).toBe(true);
+      expect(hits("cat <<A <<B\nx\nA\ngh pr create\nB")).toBe(false);
+      expect(parseShellSegments("cat <<EOF\ndon't\nEOF\ngh pr ready 7").malformed).toBe(false);
+    });
+
+    test("unterminated heredoc swallows to end of input; CR before newline is not a terminator", () => {
+      expect(hits("cat <<EOF\ngh pr create")).toBe(false);
+      expect(hits("cat <<EOF\r\nx\r\nEOF\r\ngh pr create")).toBe(false);
+      expect(hits("echo a && cat <<EOF\ngh pr create")).toBe(false);
+    });
+
+    test("pipeline and chain on the operator line are real; here-strings unchanged", () => {
+      expect(hits("cat <<EOF | gh pr create\nbody\nEOF")).toBe(true);
+      expect(hits("cat <<EOF && gh pr create\nbody\nEOF")).toBe(true);
+      expect(hits('cat <<<"gh pr create"')).toBe(false);
+      expect(hits("gh pr create <<<'x'")).toBe(true);
+      expect(hits("gh pr create <<'EOF'\nbody\nEOF")).toBe(true);
+      expect(hits("cat 3<<EOF\ngh pr create\nEOF")).toBe(false);
+      expect(hits("cat<<EOF\ngh pr create\nEOF")).toBe(false);
+    });
+
+    test("heredoc after a trailing comment on the operator line", () => {
+      expect(hits("cat <<EOF # note\ngh pr create\nEOF")).toBe(false);
+      expect(hits("cat <<EOF # note\nx\nEOF\ngh pr create")).toBe(true);
+    });
+
+    test("heredocs nest through bash -c, env -S, $(...), (...) and backticks", () => {
+      expect(hits("bash -c 'cat <<EOF\ngh pr create\nEOF'")).toBe(false);
+      expect(hits("bash -c 'cat <<EOF\n$(gh pr create)\nEOF'")).toBe(true);
+      expect(hits("bash -c 'cat <<EOF\nx\nEOF\ngh pr create'")).toBe(true);
+      expect(hits("env -S 'cat <<EOF\ngh pr create\nEOF'")).toBe(false);
+      expect(hits("echo $(cat <<'EOF'\ndon't )\ngh pr create\nEOF\n)")).toBe(false);
+      expect(hits("echo $(cat <<'EOF'\nx\nEOF\ngh pr create)")).toBe(true);
+      expect(hits("(cat <<'EOF'\ndon't )\ngh pr create\nEOF\n)")).toBe(false);
+      expect(hits("(cat <<'EOF'\nx\nEOF\ngh pr create)")).toBe(true);
+      expect(hits("echo `cat <<'EOF'\nx`\ngh pr create\nEOF\n`")).toBe(false);
+      expect(hits("echo `cat <<'EOF'\nx\nEOF\ngh pr create`")).toBe(true);
+      expect(hits('echo "$(cat <<\'EOF\'\ndon\'t )\ngh pr create\nEOF\n)" && gh pr create')).toBe(true);
+    });
+
+    test("malformed input after a complete heredoc still fails closed", () => {
+      expect(parseShellSegments('cat <<EOF\nx\nEOF\necho "open').malformed).toBe(true);
+      expect(hits('gh pr create <<EOF\nx\nEOF\necho "open')).toBe(true);
+    });
+
+    test("residual re-emits a surviving heredoc verbatim and drops it with an exempted owner", () => {
+      const p = parseShellSegments("cat <<EOF | grep x\ngh pr create\nEOF\ngh pr ready 7");
+      expect(p.segments.map((s) => s[0]!.text)).toEqual(["cat", "grep", "gh"]);
+      expect(p.buildResidual?.([false, false, false])).toBe("cat <<EOF | grep x\ngh pr create\nEOF\ngh pr ready 7");
+      expect(p.buildResidual?.([true, false, false])).toBe("grep x\ngh pr ready 7");
+      expect(p.buildResidual?.([false, true, false])).toBe("cat <<EOF\ngh pr create\nEOF\ngh pr ready 7");
+      expect(p.buildResidual?.([true, true, true])).toBe("");
+
+      const q = parseShellSegments("cat <<'EOF' | grep x\ndon't; gh pr create\nEOF\necho done");
+      expect(q.buildResidual?.([false, false, false])).toBe("cat <<'EOF' | grep x\ndon't; gh pr create\nEOF\necho done");
+
+      const subs = parseShellSegments("cat <<EOF\nA $(gh pr create) B\nEOF");
+      expect(subs.segments.map((s) => s[0]!.text)).toEqual(["cat", "gh"]);
+      expect(subs.buildResidual?.([false, false])).toBe("cat <<EOF\nA $(gh pr create) B\nEOF");
+      expect(subs.buildResidual?.([false, true])).toBe("cat <<EOF\nA $() B\nEOF");
+      expect(subs.buildResidual?.([true, false])).toBe("$(gh pr create)");
+      expect(subs.buildResidual?.([true, true])).toBe("");
+    });
+
+    test("residual keeps the newline before a closer that follows a heredoc body (#361)", () => {
+      const issue =
+        "gh issue close 6906 --comment \"$(cat <<'EOF'\nit's `acme run --project p --config c` (don't run it bare)\nEOF\n)\"";
+      const p = parseShellSegments(issue);
+      expect(p.segments.map((s) => s[0]!.text)).toEqual(["gh", "cat"]);
+      const residual = p.buildResidual?.([false, false]);
+      expect(residual).toBe(issue);
+      const again = parseShellSegments(residual ?? "");
+      expect(again.segments.map((s) => s[0]!.text)).toEqual(["gh", "cat"]);
+      expect(again.segments.some((s) => s[0]!.text === "acme")).toBe(false);
+
+      const group = parseShellSegments("(cat <<EOF\nbody\nEOF\n)");
+      expect(group.buildResidual?.([false])).toBe("(cat <<EOF\nbody\nEOF\n)");
+      expect(parseShellSegments(group.buildResidual?.([false]) ?? "").segments).toHaveLength(1);
+    });
+
+    test("no stray newline when the inner residual is empty or does not end on a heredoc", () => {
+      const owner = parseShellSegments("cat <<EOF\nbody\nEOF");
+      expect(owner.buildResidual?.([true])).toBe("");
+      const sub = parseShellSegments("echo $(cat <<EOF\nbody\nEOF\n)");
+      expect(sub.buildResidual?.([false, true])).toBe("echo $()");
+      expect(parseShellSegments("echo $(echo hi)").buildResidual?.([false, false])).toBe("echo $(echo hi)");
+      expect(parseShellSegments("(a; b)").buildResidual?.([false, false])).toBe("(a ; b)");
+    });
+
+    test("unless: cmd exemption over a heredoc command never re-lexes the body", () => {
+      const parse = (fm: string) => {
+        const r = parseReflex(`---\n${fm}\n---\nBody.`, "/r.md", "project");
+        if ("message" in r) throw new Error(r.message);
+        return r;
+      };
+      const sig = (command: string) => ({ event: "tool" as const, fields: { tool: "bash", command } });
+      const regexRule = parse('on: tool\nmatch: command~gh pr create\nunless: cmd "cat"\ndo: block');
+      expect(regexMatches(regexRule, sig("cat <<EOF\ngh pr create\nEOF"))).toBe(false);
+      expect(regexMatches(regexRule, sig("cat <<'EOF'\ngh pr create\nEOF"))).toBe(false);
+      expect(regexMatches(regexRule, sig("cat <<EOF\nx\nEOF\ngh pr create"))).toBe(true);
+
+      const cmdRule = parse('on: tool\nmatch: cmd "gh pr create"\nunless: cmd "gh pr create --draft"\ndo: block');
+      expect(regexMatches(cmdRule, sig("gh pr create --draft <<EOF\nbody\nEOF"))).toBe(false);
+      expect(regexMatches(cmdRule, sig("gh pr create --draft <<EOF\nbody\nEOF\ngh pr create"))).toBe(true);
+      expect(regexMatches(cmdRule, sig("cat <<EOF\n$(gh pr create --draft)\nEOF"))).toBe(false);
+      expect(regexMatches(cmdRule, sig("cat <<EOF\n$(gh pr create)\nEOF"))).toBe(true);
+      expect(regexMatches(cmdRule, sig("cat <<'EOF'\n$(gh pr create)\nEOF"))).toBe(false);
+    });
+
+    test("ignores quoted heredoc-looking text in backtick boundary scans", () => {
+      expect(hits("echo `printf '<<EOF '\ngh pr create`")).toBe(true);
+      expect(hits("echo `printf '<<EOF\\n'`; gh pr create")).toBe(true);
+      expect(hits('echo `printf "<<EOF\n"\ngh pr create`')).toBe(true);
+      expect(hits('echo `printf "a\\" <<EOF\n"\ngh pr create`')).toBe(true);
+      expect(hits("echo `printf 'a\\'<<EOF\nbody\nEOF\ngh pr create`")).toBe(true);
+      expect(hits("echo `cat <<EOF 'a\nb'\nbody\nEOF\ngh pr create`")).toBe(true);
+      expect(hits("echo `cat <<'EOF'\nx`\ngh pr create\nEOF\n`")).toBe(false);
+    });
+
+    test("delimiter-word backslash-newline continuations do not quote the heredoc", () => {
+      expect(hits("cat <<EO\\\nF\n$(gh pr create)\nEOF")).toBe(true);
+      expect(hits("cat <<\\\nEOF\n$(gh pr create)\nEOF")).toBe(true);
+      expect(hits("cat <<\\\n   EOF\n$(gh pr create)\nEOF")).toBe(true);
+      expect(hits("cat <<EOF\\\n ; gh pr create\nbody\nEOF")).toBe(true);
+      expect(hits("cat <<EO\\\nF\ngh pr create\nEOF")).toBe(false);
+      expect(hits("cat <<\\EO\\\nF\n$(gh pr create)\nEOF")).toBe(false);
+      expect(hits('cat <<"EO\\\nF"\n$(gh pr create)\nEOF')).toBe(false);
+      expect(hits('cat <<"EO\\\nF"\nx\nEOF\ngh pr create')).toBe(true);
+      expect(hits("cat <<'EO\\F'\n$(gh pr create)\nEO\\F\ngh pr create")).toBe(true);
+      expect(hits("cat <<'EO\\F'\n$(gh pr create)\nEO\\F")).toBe(false);
+    });
+
+    test("unquoted heredoc terminator compares logical lines while preserving physical residual offsets", () => {
+      expect(hits("cat <<EOF\nEO\\\nF\ngh pr create")).toBe(true);
+      expect(hits("cat <<EOF\nE\\\nO\\\nF\ngh pr create")).toBe(true);
+      expect(hits("cat <<EOF\nEO\\\n\\\nF\ngh pr create")).toBe(true);
+      expect(hits("cat <<EOF\nEOF\\\n\ngh pr create")).toBe(true);
+      expect(hits("cat <<-EOF\n\tEO\\\nF\ngh pr create")).toBe(true);
+      expect(hits("cat <<-EOF\n\tEO\\\n\tF\ngh pr create\nEOF")).toBe(false);
+      expect(hits("cat <<EOF\nEO\\\\\nF\ngh pr create\nEOF")).toBe(false);
+      expect(hits("cat <<EOF\nfoo\\\nEOF\ngh pr create\nEOF")).toBe(false);
+      expect(hits("cat <<EOF\nfoo\\\\\nEOF\ngh pr create")).toBe(true);
+      expect(hits("cat <<'EOF'\nEO\\\nF\ngh pr create\nEOF")).toBe(false);
+
+      const parsed = parseShellSegments("cat <<EOF\nEO\\\nF\ngh pr create");
+      expect(parsed.segments.map((s) => s[0]!.text)).toEqual(["cat", "gh"]);
+      expect(parsed.buildResidual?.([false, false])).toBe("cat <<EOF\nEO\\\nF\ngh pr create");
+      expect(parsed.buildResidual?.([true, false])).toBe("gh pr create");
+    });
+
+    test("unquoted heredoc body continuations join substitution openers while keeping escapes opaque", () => {
+      expect(hits("cat <<EOF\n$\\\n(gh pr create)\nEOF")).toBe(true);
+      expect(hits("cat <<EOF\n$\\\n\\\n(gh pr create)\nEOF")).toBe(true);
+      expect(hits("cat <<EOF\n\\\n$(gh pr create)\nEOF")).toBe(true);
+      expect(hits("cat <<EOF\n\\\n`gh pr create`\nEOF")).toBe(true);
+      expect(hits("cat <<EOF\n\\\\\\\n$(gh pr create)\nEOF")).toBe(true);
+      expect(hits("cat <<EOF\n\\\\$(gh pr create)\nEOF")).toBe(true);
+      expect(hits("cat <<EOF\n\\$\\\n(gh pr create)\nEOF")).toBe(false);
+      expect(hits("cat <<EOF\n\\\\\\$\\\n(gh pr create)\nEOF")).toBe(false);
+      expect(hits("cat <<EOF\n\\`gh pr create`\nEOF")).toBe(false);
+      expect(hits("cat <<EOF\n`\\\ngh pr create\\\n`\nEOF")).toBe(true);
+
+      const parsed = parseShellSegments("cat <<EOF\nA $\\\n(gh pr create) B\nEOF");
+      expect(parsed.segments.map((s) => s[0]!.text)).toEqual(["cat", "gh"]);
+      expect(parsed.buildResidual?.([false, false])).toBe("cat <<EOF\nA $(gh pr create) B\nEOF");
+      expect(parsed.buildResidual?.([false, true])).toBe("cat <<EOF\nA $() B\nEOF");
+      expect(parsed.buildResidual?.([true, false])).toBe("$(gh pr create)");
+    });
+  });
+});
+
+describe("cmd-match shell control-flow keywords", () => {
+  const ready = parseCmdMatcher('cmd "gh pr ready"');
+  const verdict = parseCmdMatcher('cmd "acme work verdict"');
+  if (typeof ready === "string" || typeof verdict === "string") throw new Error("unexpected");
+
+  test("unwraps leading if/then/elif/else/do/while/until/!/{ before the program", () => {
+    expect(matchCmd(ready, "if true; then gh pr ready 7; fi")).toBe(true);
+    expect(matchCmd(ready, "if x; then y; elif z; then y; else gh pr ready 7; fi")).toBe(true);
+    expect(matchCmd(ready, "if gh pr ready 7; then echo ok; fi")).toBe(true);
+    expect(matchCmd(ready, "elif gh pr ready 7")).toBe(true);
+    expect(matchCmd(verdict, "{ acme work verdict x; }")).toBe(true);
+    expect(matchCmd(ready, "! gh pr ready 7")).toBe(true);
+    expect(matchCmd(ready, "while gh pr ready 7; do sleep 1; done")).toBe(true);
+    expect(matchCmd(ready, "until true; do gh pr ready 7; done")).toBe(true);
+    expect(matchCmd(ready, "if x; then if y; then gh pr ready 7; fi; fi")).toBe(true);
+    expect(matchCmd(ready, "if true\nthen\n  gh pr ready 7\nfi")).toBe(true);
+    expect(matchCmd(ready, "then FOO=1 sudo gh pr ready 7")).toBe(true);
+  });
+
+  test("time regression: still stripped", () => {
+    expect(matchCmd(verdict, "time acme work verdict x")).toBe(true);
+  });
+
+  test("keyword-only segments leave nothing to match", () => {
+    expect(matchCmd(ready, "if true; then; fi")).toBe(false);
+    expect(matchCmd(ready, "! ")).toBe(false);
+  });
+
+  test("keywords in argument position, quoted, or not exact are not stripped", () => {
+    expect(matchCmd(ready, "echo then gh pr ready 7")).toBe(false);
+    expect(matchCmd(ready, "gh pr then ready 7")).toBe(false);
+    expect(matchCmd(ready, '"then" gh pr ready 7')).toBe(false);
+    expect(matchCmd(ready, "'if' gh pr ready 7")).toBe(false);
+    expect(matchCmd(ready, "THEN gh pr ready 7")).toBe(false);
+    expect(matchCmd(ready, "/usr/bin/then gh pr ready 7")).toBe(false);
+    expect(matchCmd(ready, "{gh pr ready 7")).toBe(false);
+  });
+
+  test("segment text stays the raw segment and unless: cmd exempts a keyword-prefixed segment", () => {
+    const parsed = parseShellSegments("if true; then gh pr ready 7; fi");
+    expect(parsed.segmentTexts).toContain("then gh pr ready 7");
+
+    const parse = (fm: string) => {
+      const r = parseReflex(`---\n${fm}\n---\nBody.`, "/r.md", "project");
+      if ("message" in r) throw new Error(r.message);
+      return r;
+    };
+    const rule = parse('on: tool\nmatch: cmd "gh pr ready"\nunless: cmd "gh pr ready --undo"\ndo: block');
+    const sig = (command: string) => ({ event: "tool" as const, fields: { tool: "bash", command } });
+    expect(regexMatches(rule, sig("if true; then gh pr ready 7; fi"))).toBe(true);
+    expect(regexMatches(rule, sig("if true; then gh pr ready --undo 7; fi"))).toBe(false);
+    expect(regexMatches(rule, sig("if true; then gh pr ready --undo 7; gh pr ready 8; fi"))).toBe(true);
   });
 });

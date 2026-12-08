@@ -204,4 +204,41 @@ describe("loadProfiles & loadReflexes integration", () => {
   expect(explicitLoaded.errors).toEqual([]);
   expect(explicitLoaded.profiles?.kinds.tildeuser?.write?.roots).toEqual([normExpected(customUserHome)]);
  });
+
+ test("expands $ROOT write roots against project.root and rejects escapes or missing projectRoot", () => {
+  const raw = JSON.stringify({
+   kinds: {
+    worker: { write: ["$ROOT/workspace/reports", "$ROOT/workspace/drafts/"] },
+    full: { write: ["$ROOT"] },
+   },
+  });
+  const okPosix = parseProfiles(raw, "profiles.json", "/home/alice", posix, "/opt/proj");
+  expect("message" in okPosix).toBe(false);
+  if ("message" in okPosix) throw new Error(okPosix.message);
+  expect(okPosix.kinds.worker?.write?.roots).toEqual(["/opt/proj/workspace/reports", "/opt/proj/workspace/drafts"]);
+  expect(okPosix.kinds.full?.write?.roots).toEqual(["/opt/proj"]);
+
+  const okWin = parseProfiles(
+   JSON.stringify({ kinds: { worker: { write: ["$ROOT\\out\\reports"] } } }),
+   "profiles.json",
+   "C:\\Users\\Alice",
+   win32,
+   "D:\\Work\\Proj",
+  );
+  expect("message" in okWin).toBe(false);
+  if ("message" in okWin) throw new Error(okWin.message);
+  expect(okWin.kinds.worker?.write?.roots).toEqual(["d:/work/proj/out/reports"]);
+
+  expect("message" in parseProfiles(raw, "profiles.json", "/home/alice", posix)).toBe(true);
+  expect(
+   "message" in
+    parseProfiles(
+     JSON.stringify({ kinds: { worker: { write: ["$ROOT/../escape"] } } }),
+     "profiles.json",
+     "/home/alice",
+     posix,
+     "/opt/proj",
+    ),
+  ).toBe(true);
+ });
 });

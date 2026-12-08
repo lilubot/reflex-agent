@@ -1,4 +1,4 @@
-// Run all reproducible Reflex v0.2.0 demos sequentially in isolated temp sandboxes.
+// Run all reproducible Reflex v0.3.0 demos sequentially in isolated temp sandboxes.
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

@@ -688,3 +688,147 @@ Done.
  expect(await runBounded(() => "ok", Number.NaN, "fallback")).toBe("ok");
  expect(await runBounded(() => "ok", Number.POSITIVE_INFINITY, "fallback")).toBe("ok");
 });
+
+test("notifyOnSignal bounds slow async providers, continues to next provider, and guards late writes", async () => {
+ const persisted: Array<{ type: string; data: unknown }> = [];
+ const warnings: string[] = [];
+ const release = Promise.withResolvers<void>();
+ let lateIsCurrent: boolean | undefined;
+ let secondCalled = false;
+ const pCtx: HostProviderContext = {
+  cwd: "/repo",
+  sessionId: "s1",
+  controlSessionId: "c1",
+  isSub: false,
+  paused: false,
+  isCurrent: () => true,
+  persist: (type, data) => { persisted.push({ type, data }); },
+  warn: (msg) => { warnings.push(msg); },
+ };
+ const sig = { event: "result" as const, fields: { tool: "bash", text: "ok" } };
+ const providers: HostProvider[] = [
+  {
+   id: "hanging-signal",
+   async onSignal(_s, _raw, ctx) {
+    await release.promise;
+    lateIsCurrent = ctx.isCurrent();
+    ctx.persist?.("late.write", { bad: true });
+    ctx.warn?.("late warning");
+   },
+  },
+  {
+   id: "second-signal",
+   onSignal(_s, _raw, ctx) {
+    secondCalled = true;
+    ctx.persist?.("second.write", { ok: true });
+   },
+  },
+ ];
+
+ const start = Date.now();
+ await notifyOnSignal(providers, sig, {}, pCtx, 40);
+ expect(Date.now() - start).toBeLessThan(1_000);
+ expect(secondCalled).toBe(true);
+ expect(persisted).toEqual([{ type: "second.write", data: { ok: true } }]);
+
+ // Late settlement after timeout must see expired context and drop writes
+ release.resolve();
+ await new Promise((r) => setTimeout(r, 15));
+ expect(lateIsCurrent).toBe(false);
+ expect(persisted).toEqual([{ type: "second.write", data: { ok: true } }]);
+ expect(warnings).toEqual([]);
+});
+
+test("keyed flow admissions bind to admitting flow revision hash and preserve outside across export/import", () => {
+ const parsedA = inspectFlow(
+  [
+   "---",
+   "flow: 1",
+   "key: thread",
+   'start: tool command~^claim',
+   "---",
+   "## facts",
+   "done: yes",
+   "## s1",
+   "when: done=?",
+   "act: outside~^1$",
+   "ok: text~ok => done=yes",
+   "Step A.",
+   "## fin",
+   "when: done=yes",
+   "terminal: done",
+   "Done A.",
+  ].join("\n") + "\n",
+  "/repo/keyed.md",
+  "user",
+  true,
+ );
+ const parsedB = inspectFlow(
+  [
+   "---",
+   "flow: 1",
+   "key: thread",
+   'start: tool command~^claim',
+   "---",
+   "## facts",
+   "done: yes",
+   "## s1",
+   "when: done=?",
+   "act: outside~^1$",
+   "ok: text~ok => done=yes",
+   "Step B (new revision).",
+   "## fin",
+   "when: done=yes",
+   "terminal: done",
+   "Done B.",
+  ].join("\n") + "\n",
+  "/repo/keyed.md",
+  "user",
+  true,
+ );
+ expect("message" in parsedA || "message" in parsedB).toBe(false);
+ if ("message" in parsedA || "message" in parsedB) return;
+ const flowA = parsedA.flow;
+ const flowB = parsedB.flow;
+
+ const makeRt = () =>
+  createFlowRuntime({
+   log: () => {},
+   persist: () => {},
+   notify: () => {},
+   config: () => ({ flowStuckAfter: 2, maxStopBlocks: 10 } as Config),
+   toolCalls: () => 0,
+   paused: () => false,
+   claim: () => ({ thread: "thr_1" }),
+  });
+
+ // 1. Export + import with UNCHANGED revision A preserves `outside` and starts + advances the run even with no prior run
+ const rt1 = makeRt();
+ rt1.sync([flowA]);
+ expect(rt1.guardTool({ tool: "bash", command: "claim now", outside: "1" }, "k1")).toBeUndefined();
+ const exported = rt1.exportBinding("k1");
+ expect(exported?.["user/keyed"]?.fields.outside).toBe("1");
+ expect(exported?.["user/keyed"]?.flowHash).toBe(flowA.hash);
+
+ const rtSame = makeRt();
+ rtSame.sync([flowA]);
+ rtSame.importBinding("k1", exported);
+ rtSame.result("k1", "ok", false);
+ expect(rtSame.snapshot()).toHaveLength(1);
+ expect(rtSame.snapshot()[0]!.run.facts.done?.v).toBe("yes");
+
+ // 2. Export + import with CHANGED revision B must NOT start or advance revision B
+ const rtChanged = makeRt();
+ rtChanged.sync([flowB]);
+ rtChanged.importBinding("k1", exported);
+ rtChanged.result("k1", "ok", false);
+ expect(rtChanged.snapshot()).toEqual([]);
+
+ // 3. In-process flow change from A -> B before result arrives must also reject stale keyed admission
+ const rtLive = makeRt();
+ rtLive.sync([flowA]);
+ expect(rtLive.guardTool({ tool: "bash", command: "claim now", outside: "1" }, "k2")).toBeUndefined();
+ rtLive.sync([flowB]);
+ rtLive.result("k2", "ok", false);
+ expect(rtLive.snapshot()).toEqual([]);
+});

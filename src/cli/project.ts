@@ -2,13 +2,15 @@
 // Keeps src/cli/ free of src/hooks/engine.ts, src/claude-code/{cli,hook}.ts, src/codex/index.ts, and src/omp/.
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { learnedDirOf, loadReflexes, projectKey } from "../core/index.ts";
 import type { LoadResult } from "../core/load.ts";
+import { HOST_REGISTRY, implementedHosts, resolveOsHome } from "../hosts/registry.ts";
 import { isTrusted, loadConfig, loadTrust } from "../loop/index.ts";
-import type { Config, Project } from "../types.ts";
+import type { Config, KnownHostName, Project } from "../types.ts";
+
+export { resolveOsHome };
 
 export interface ResolvedProject extends Project {
   root: string;
@@ -23,23 +25,10 @@ export interface ProjectContext {
 }
 
 export interface HostDetection {
-  host: "claude-code" | "codex" | "pi" | "omp";
+  host: KnownHostName;
   dir: string;
   detected: boolean;
   local?: boolean;
-}
-
-/**
- * Resolve OS home directory, preferring HOME / USERPROFILE over os.homedir()
- * because Bun on POSIX resolves os.homedir() from /etc/passwd rather than env.HOME.
- */
-export function resolveOsHome(env: NodeJS.ProcessEnv = process.env): string {
-  const candidate =
-    process.platform === "win32"
-      ? env.USERPROFILE?.trim() || env.HOME?.trim()
-      : env.HOME?.trim() || env.USERPROFILE?.trim();
-  if (candidate) return resolve(candidate);
-  return homedir();
 }
 
 /** Resolve REFLEX_HOME (defaults to <osHome>/.reflex). */
@@ -115,45 +104,18 @@ export function distDir(): string {
   return here;
 }
 
-/** Resolve target config/agent directories and auto-detection status for all 4 hosts. */
+/** Resolve target config/agent directories and auto-detection status for all registered hosts. */
 export function hostDirs(
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
   local = false,
-): Record<"claude-code" | "codex" | "pi" | "omp", HostDetection> {
-  const osHome = resolveOsHome(env);
-  const absCwd = resolve(cwd);
-
-  const ccOverride = env.CLAUDE_CONFIG_DIR?.trim();
-  const ccUserDir = ccOverride ? resolve(ccOverride) : join(osHome, ".claude");
-  const ccLocalDir = join(absCwd, ".claude");
-  const ccUseLocal = local || (!ccOverride && !existsSync(ccUserDir) && existsSync(join(ccLocalDir, "settings.json")));
-  const ccDir = ccUseLocal ? ccLocalDir : ccUserDir;
-  const ccDetected = ccUseLocal ? existsSync(ccLocalDir) : existsSync(ccUserDir);
-
-  const codexOverride = env.CODEX_HOME?.trim();
-  const codexUserDir = codexOverride ? resolve(codexOverride) : join(osHome, ".codex");
-  const codexLocalDir = join(absCwd, ".codex");
-  const codexUseLocal = local || (!codexOverride && !existsSync(codexUserDir) && existsSync(join(codexLocalDir, "hooks.json")));
-  const codexDir = codexUseLocal ? codexLocalDir : codexUserDir;
-  const codexDetected = codexUseLocal ? existsSync(codexLocalDir) : existsSync(codexUserDir);
-
-  const piOverride = env.PI_CODING_AGENT_DIR?.trim();
-  const piDir = piOverride ? resolve(piOverride) : join(osHome, ".pi", "agent");
-  const piDetected =
-    !local &&
-    (existsSync(piDir) || (!piOverride && existsSync(join(osHome, ".pi"))));
-
-  const ompOverride = env.OMP_AGENT_DIR?.trim();
-  const ompDir = ompOverride ? resolve(ompOverride) : join(osHome, ".omp", "agent");
-  const ompDetected =
-    !local &&
-    (existsSync(ompDir) || (!ompOverride && existsSync(join(osHome, ".omp"))));
-
-  return {
-    "claude-code": { host: "claude-code", dir: ccDir, detected: ccDetected, ...(ccUseLocal ? { local: true } : {}) },
-    codex: { host: "codex", dir: codexDir, detected: codexDetected, ...(codexUseLocal ? { local: true } : {}) },
-    pi: { host: "pi", dir: piDir, detected: piDetected },
-    omp: { host: "omp", dir: ompDir, detected: ompDetected },
-  };
+): Partial<Record<KnownHostName, HostDetection>> {
+  const out: Partial<Record<KnownHostName, HostDetection>> = {};
+  for (const host of implementedHosts()) {
+    const descriptor = HOST_REGISTRY[host];
+    if (!descriptor) continue;
+    const detection = descriptor.detect(env, cwd, local);
+    out[host] = { host, ...detection };
+  }
+  return out;
 }

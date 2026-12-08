@@ -96,6 +96,8 @@ export class SessionState {
  readonly refusedWrites = new Set<string>();
  readonly heldOut = new Set<string>();
  readonly spentTurn = new Set<string>();
+ /** Tool blocks kept armed for the rest of a host turn by `keepBlockedForTurn` (#6674). */
+ readonly refusedThisTurn = new Set<string>();
  /** Approved ingress asks must not suppress dispatch injections. */
  readonly satisfiedGuards = new Set<string>();
  pendingPrompt: { text: string; logged: Set<string>; rowLogged: boolean; resolution?: SignalResolution; rules?: string; generation?: number; activeFlowsKey?: string } | undefined;

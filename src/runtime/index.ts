@@ -23,10 +23,12 @@ export {
  DEFAULT_PROVIDER_TIMEOUT_MS,
  collectClaim,
  hasProviderHook,
+ keepBlockedForTurn,
  notifyOnSignal,
  resetProviders,
  restoreProviders,
  runBounded,
+ safeBlockForTool,
  safeExemptTool,
  sanitizeClaim,
 } from "./providers.ts";

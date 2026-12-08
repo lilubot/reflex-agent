@@ -651,4 +651,144 @@ describe("Claude Code settings.json safe merger/unmerger", () => {
   expect(lstatSync(settingsFile).isSymbolicLink()).toBe(true);
   expect(readFileSync(realTarget, "utf8")).toBe(targetPayload);
  });
+
+ test("real-HOME isolation: claudeConfigDir, claudeSettingsPath, and install/uninstall honor env.HOME and never leak to fallback sentinel", () => {
+  const sentinelHome = tempDir("sentinel-home");
+  const sentinelClaudeDir = join(resolve(sentinelHome), ".claude");
+  const sentinelClaudeSettings = join(sentinelClaudeDir, "settings.json");
+  mkdirSync(sentinelClaudeDir, { recursive: true });
+  const sentinelContent = '{"sentinel":true}\n';
+  writeFileSync(sentinelClaudeSettings, sentinelContent, "utf8");
+
+  const fakeHome = tempDir("fake-home");
+  const expectedDir = join(resolve(fakeHome), ".claude");
+  const expectedSettings = join(expectedDir, "settings.json");
+  const expectedScript = join(resolve(fakeHome), ".reflex", "runtime", "reflex-cc.js");
+  expect(expectedDir).not.toBe(sentinelClaudeDir);
+
+  // Explicit env argument honors HOME (and blank CLAUDE_CONFIG_DIR falls back to env.HOME)
+  const isoEnv: NodeJS.ProcessEnv = { HOME: fakeHome, USERPROFILE: fakeHome };
+  expect(claudeConfigDir(isoEnv)).toBe(expectedDir);
+  expect(claudeConfigDir({ CLAUDE_CONFIG_DIR: "   ", ...isoEnv })).toBe(expectedDir);
+  expect(claudeSettingsPath(undefined, isoEnv)).toBe(expectedSettings);
+
+  const expectedScriptJson = JSON.stringify(expectedScript).slice(1, -1);
+
+  // Explicit opts.env installs & uninstalls strictly inside fakeHome
+  const dryEnv = installClaudeSettings({ env: isoEnv, dryRun: true });
+  expect(dryEnv.ok).toBe(true);
+  expect(dryEnv.path).toBe(expectedSettings);
+  expect(dryEnv.diff).toContain(expectedScriptJson);
+  expect(existsSync(expectedSettings)).toBe(false);
+
+  const insEnv = installClaudeSettings({ env: isoEnv });
+  expect(insEnv.ok).toBe(true);
+  expect(insEnv.changed).toBe(true);
+  expect(insEnv.path).toBe(expectedSettings);
+  expect(existsSync(expectedSettings)).toBe(true);
+  expect(readFileSync(expectedSettings, "utf8")).toContain(expectedScriptJson);
+
+  const uninsEnv = uninstallClaudeSettings({ env: isoEnv });
+  expect(uninsEnv.ok).toBe(true);
+  expect(uninsEnv.changed).toBe(true);
+  expect(uninsEnv.path).toBe(expectedSettings);
+
+  // Mutated process.env.HOME under Bun on Linux (where os.homedir() ignores HOME) must still never leak
+  const procFakeHome = tempDir("proc-fake-home");
+  const procExpectedDir = join(resolve(procFakeHome), ".claude");
+  const procExpectedSettings = join(procExpectedDir, "settings.json");
+  const prev = {
+   HOME: process.env.HOME,
+   USERPROFILE: process.env.USERPROFILE,
+   CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
+   REFLEX_HOME: process.env.REFLEX_HOME,
+  };
+  try {
+   process.env.HOME = sentinelHome;
+   process.env.USERPROFILE = sentinelHome;
+   delete process.env.CLAUDE_CONFIG_DIR;
+   delete process.env.REFLEX_HOME;
+
+   // Explicit opts.env still isolates away from ambient sentinelHome
+   const scopedDry = installClaudeSettings({ env: isoEnv, dryRun: true });
+   expect(scopedDry.ok).toBe(true);
+   expect(scopedDry.path).toBe(expectedSettings);
+
+   process.env.HOME = procFakeHome;
+   process.env.USERPROFILE = procFakeHome;
+
+   expect(claudeConfigDir()).toBe(procExpectedDir);
+   expect(claudeSettingsPath()).toBe(procExpectedSettings);
+
+   const procIns = installClaudeSettings({ dryRun: true });
+   expect(procIns.ok).toBe(true);
+   expect(procIns.path).toBe(procExpectedSettings);
+   expect(procIns.path.startsWith(resolve(procFakeHome))).toBe(true);
+   expect(procIns.diff).toContain(
+    JSON.stringify(join(resolve(procFakeHome), ".reflex", "runtime", "reflex-cc.js")).slice(1, -1),
+   );
+  } finally {
+   for (const [k, v] of Object.entries(prev)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+   }
+  }
+
+  // Sentinel home settings.json must be byte-for-byte untouched
+  expect(readFileSync(sentinelClaudeSettings, "utf8")).toBe(sentinelContent);
+ });
+
+ test("portable --home, --kind, and --provider flags are preserved by mergeClaudeHooks and recognized on uninstall", () => {
+  const dir = tempDir("portable-flags");
+  const settingsFile = join(dir, "settings.json");
+  const hooks = buildReflexHooks(".reflex-home/runtime/reflex-cc.js", {
+   homeFlag: ".reflex-home",
+   kindFlag: "coordinator",
+  });
+  const cmd = hooks.PreToolUse![0]!.hooks[0]!.command;
+  expect(cmd).toBe("node '.reflex-home/runtime/reflex-cc.js' --home '.reflex-home' --kind 'coordinator' hook PreToolUse");
+  expect(isReflexHookCommand(cmd)).toBe(true);
+  expect(isReflexHookCommand("node .reflex-home/runtime/reflex-cc.js --home=.reflex-home --kind=reviewer hook Stop")).toBe(true);
+
+  // Reconciling with a new scriptPath preserves explicit --home, --kind, and --provider options
+  const docWithFlags = {
+   hooks: {
+    ...hooks,
+    PreToolUse: [
+     {
+      hooks: [
+       {
+        type: "command",
+        command: "node '/old/reflex-cc.js' --home '.reflex-home' --kind 'lead' --provider '/opt/p1.js' --provider='/opt/p2.js' hook PreToolUse",
+        timeout: 10,
+       },
+      ],
+     },
+    ],
+    Stop: [
+     { hooks: [{ type: "command", command: "node '/old/reflex-cc.js' hook Stop", timeout: 10 }] },
+     { hooks: [{ type: "command", command: "node '/older/reflex-cc.js' hook Stop", timeout: 10 }] },
+    ],
+   },
+  };
+  const merged = mergeClaudeHooks(docWithFlags, "/new/reflex-cc.js");
+  expect(merged.changed).toBe(true);
+  const mergedHooks = merged.doc.hooks as Record<string, Array<{ hooks: Array<{ command: string }> }>>;
+  expect(mergedHooks.PreToolUse).toHaveLength(1);
+  expect(mergedHooks.PreToolUse![0]!.hooks[0]!.command).toBe(
+   "node '/new/reflex-cc.js' --home '.reflex-home' --kind 'lead' --provider '/opt/p1.js' --provider '/opt/p2.js' hook PreToolUse",
+  );
+  // Idempotent on second merge with same scriptPath
+  const mergedAgain = mergeClaudeHooks(merged.doc, "/new/reflex-cc.js");
+  expect(mergedAgain.changed).toBe(false);
+  // Ordinary unflagged duplicates are still deduplicated to a single unflagged entry
+  expect(mergedHooks.Stop).toHaveLength(1);
+  expect(mergedHooks.Stop![0]!.hooks[0]!.command).toBe("node '/new/reflex-cc.js' hook Stop");
+
+  writeFileSync(settingsFile, `${JSON.stringify(merged.doc, null, 2)}\n`, "utf8");
+  const removed = uninstallClaudeSettings({ settingsPath: settingsFile });
+  expect(removed.ok).toBe(true);
+  expect(removed.changed).toBe(true);
+  expect(JSON.parse(readFileSync(settingsFile, "utf8"))).toEqual({});
+ });
 });

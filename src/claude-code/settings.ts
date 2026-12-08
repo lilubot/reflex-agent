@@ -1,18 +1,30 @@
 // Idempotent, backup-protected ~/.claude/settings.json merger and unmerger.
-// Zero runtime dependencies: uses Node builtins and ../hooks/constants.ts only.
-import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+// Zero runtime dependencies: uses Node builtins, ../hooks/constants.ts, and ../hooks/config-fs.ts only.
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { HOOK_EVENTS, installedClaudeScript as installedScript, reflexHome, type HookEvent } from "../hooks/constants.ts";
+import {
+  atomicWriteBytes,
+  checkNotSymlink as checkNotSymlinkFs,
+  DEFAULT_TEXT_FORMAT,
+  detectTextFormat,
+  formatUnifiedDiff,
+  serializeJsonWithFormat,
+  writeRawBackup,
+  type ConfigFsErrorCode,
+  type TextFormat,
+} from "../hooks/config-fs.ts";
+import {
+  HOOK_EVENTS,
+  installedClaudeScript as installedScript,
+  reflexHome,
+  resolveOsHome,
+  SUBAGENT_HOOK_EVENTS,
+  type ClaudeHookEvent,
+} from "../hooks/constants.ts";
 
-export type SettingsErrorCode =
- | "MALFORMED_JSON"
- | "INVALID_ROOT"
- | "INVALID_HOOKS"
- | "SYMLINK_REFUSED"
- | "READ_ERROR"
- | "WRITE_ERROR";
+export { formatUnifiedDiff };
+
+export type SettingsErrorCode = ConfigFsErrorCode | "INVALID_HOOKS";
 
 export interface ClaudeHookCommand {
  type: "command";
@@ -32,10 +44,12 @@ export interface ClaudeSettingsOptions {
  settingsPath?: string;
  /** Override .claude directory (defaults to CLAUDE_CONFIG_DIR or ~/.claude). */
  configDir?: string;
- /** Path to reflex-cc.js bundle (defaults to installedScript(reflexHome())). */
+ /** Path to reflex-cc.js bundle (defaults to installedScript(reflexHome(env))). */
  scriptPath?: string;
  /** Preview diff without creating directories, backups, or writing settings.json. */
  dryRun?: boolean;
+ /** Environment override for resolving CLAUDE_CONFIG_DIR, REFLEX_HOME, and HOME/USERPROFILE. */
+ env?: NodeJS.ProcessEnv;
  /** Clock injection for deterministic backup filenames in tests. */
  now?: () => Date;
 }
@@ -76,27 +90,47 @@ export interface HooksTransformResult {
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
  typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Resolve Claude Code configuration directory, honoring CLAUDE_CONFIG_DIR. */
+/** Resolve Claude Code configuration directory, honoring CLAUDE_CONFIG_DIR and HOME/USERPROFILE. */
 export function claudeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
  const override = env.CLAUDE_CONFIG_DIR?.trim();
- return override ? resolve(override) : join(homedir(), ".claude");
+ return override ? resolve(override) : join(resolveOsHome(env), ".claude");
 }
 
 /** Resolve the settings.json file path under the Claude configuration directory. */
-export function claudeSettingsPath(configDir?: string): string {
- return join(configDir ?? claudeConfigDir(), "settings.json");
+export function claudeSettingsPath(configDir?: string, env: NodeJS.ProcessEnv = process.env): string {
+ return join(configDir ?? claudeConfigDir(env), "settings.json");
 }
 
 /** Build the command string for a Reflex hook entry (matches cli.ts settingsSnippet). */
-export function reflexHookCommand(scriptPath: string, event: HookEvent): string {
- return `node '${scriptPath.replaceAll("'", "'\\''")}' hook ${event}`;
+export function reflexHookCommand(
+ scriptPath: string,
+ event: ClaudeHookEvent,
+ opts: { homeFlag?: string; kindFlag?: string; providerFlags?: readonly string[] } = {},
+): string {
+ const quote = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`;
+ const parts = ["node", quote(scriptPath)];
+ if (opts.homeFlag) parts.push("--home", quote(opts.homeFlag));
+ if (opts.kindFlag) parts.push("--kind", quote(opts.kindFlag));
+ if (opts.providerFlags) {
+  for (const p of opts.providerFlags) {
+   if (p) parts.push("--provider", quote(p));
+  }
+ }
+ parts.push("hook", event);
+ return parts.join(" ");
 }
 
-/** Build the full Reflex hooks map across all handled Claude Code hook events. */
-export function buildReflexHooks(scriptPath: string): Record<HookEvent, ClaudeHookGroup[]> {
- const hooks = {} as Record<HookEvent, ClaudeHookGroup[]>;
- for (const event of HOOK_EVENTS) {
-  hooks[event] = [{ hooks: [{ type: "command", command: reflexHookCommand(scriptPath, event), timeout: 10 }] }];
+/** Build the full Reflex hooks map across handled Claude Code hook events. */
+export function buildReflexHooks(
+ scriptPath: string,
+ opts: { homeFlag?: string; kindFlag?: string; includeSubagentHooks?: boolean } = {},
+): Record<string, ClaudeHookGroup[]> {
+ const hooks: Record<string, ClaudeHookGroup[]> = {};
+ const events: readonly ClaudeHookEvent[] = opts.includeSubagentHooks
+  ? [...HOOK_EVENTS, ...SUBAGENT_HOOK_EVENTS]
+  : HOOK_EVENTS;
+ for (const event of events) {
+  hooks[event] = [{ hooks: [{ type: "command", command: reflexHookCommand(scriptPath, event, opts), timeout: 10 }] }];
  }
  return hooks;
 }
@@ -128,10 +162,54 @@ function isReflexTarget(token: string): boolean {
  return base === "reflex-cc" || base === "reflex-cc.js";
 }
 
-function hasHookSubcommand(tokens: string[], startIdx: number): boolean {
- if (startIdx >= tokens.length || tokens[startIdx] !== "hook") return false;
- if (tokens.length === startIdx + 1) return true;
- return tokens.length === startIdx + 2 && /^[A-Za-z]+$/.test(tokens[startIdx + 1]!);
+const REFLEX_VALUE_FLAGS = new Set(["--home", "--kind", "--provider"]);
+
+interface ReflexHookFlags {
+ homeFlag?: string;
+ kindFlag?: string;
+ providerFlags: string[];
+}
+
+function hasExplicitReflexFlags(flags: ReflexHookFlags | null): flags is ReflexHookFlags {
+ return flags !== null && (flags.homeFlag !== undefined || flags.kindFlag !== undefined || flags.providerFlags.length > 0);
+}
+
+function parseHookSubcommand(tokens: string[], startIdx: number): ReflexHookFlags | null {
+ let i = startIdx;
+ let homeFlag: string | undefined;
+ let kindFlag: string | undefined;
+ const providerFlags: string[] = [];
+ while (i < tokens.length) {
+  const tok = tokens[i]!;
+  if (REFLEX_VALUE_FLAGS.has(tok)) {
+   if (i + 1 >= tokens.length) return null;
+   const val = tokens[i + 1]!;
+   if (tok === "--home" && val) homeFlag = val;
+   else if (tok === "--kind" && val) kindFlag = val;
+   else if (tok === "--provider" && val) providerFlags.push(val);
+   i += 2;
+   continue;
+  }
+  if (tok.startsWith("--home=") || tok.startsWith("--kind=") || tok.startsWith("--provider=")) {
+   const eq = tok.indexOf("=");
+   const flag = tok.slice(0, eq);
+   const val = tok.slice(eq + 1);
+   if (flag === "--home" && val) homeFlag = val;
+   else if (flag === "--kind" && val) kindFlag = val;
+   else if (flag === "--provider" && val) providerFlags.push(val);
+   i += 1;
+   continue;
+  }
+  break;
+ }
+ if (i >= tokens.length || tokens[i] !== "hook") return null;
+ const result: ReflexHookFlags = {
+  ...(homeFlag !== undefined ? { homeFlag } : {}),
+  ...(kindFlag !== undefined ? { kindFlag } : {}),
+  providerFlags,
+ };
+ if (tokens.length === i + 1) return result;
+ return tokens.length === i + 2 && /^[A-Za-z]+$/.test(tokens[i + 1]!) ? result : null;
 }
 
 function tokenizeCommandSegments(input: string): string[][] | null {
@@ -243,7 +321,7 @@ function tokenizeCommandSegments(input: string): string[][] | null {
  return segments;
 }
 
-function isReflexSegment(tokens: string[], depth: number): boolean {
+function matchReflexSegment(tokens: string[], depth: number): ReflexHookFlags | null {
  let idx = 0;
  while (idx < tokens.length) {
   const tok = tokens[idx]!;
@@ -253,7 +331,7 @@ function isReflexSegment(tokens: string[], depth: number): boolean {
   }
   break;
  }
- if (idx >= tokens.length) return false;
+ if (idx >= tokens.length) return null;
 
  if (commandBasename(tokens[idx]!).toLowerCase() === "env") {
   idx++;
@@ -285,11 +363,11 @@ function isReflexSegment(tokens: string[], depth: number): boolean {
    break;
   }
  }
- if (idx >= tokens.length) return false;
+ if (idx >= tokens.length) return null;
 
  const exe = tokens[idx]!;
  if (isReflexTarget(exe)) {
-  return hasHookSubcommand(tokens, idx + 1);
+  return parseHookSubcommand(tokens, idx + 1);
  }
 
  const exeLower = commandBasename(exe).toLowerCase();
@@ -308,7 +386,7 @@ function isReflexSegment(tokens: string[], depth: number): boolean {
     j++;
     continue;
    }
-   if (isNodeEvalFlag(arg)) return false;
+   if (isNodeEvalFlag(arg)) return null;
    if (NODE_VALUE_FLAGS.has(arg)) {
     j += 2;
     continue;
@@ -319,7 +397,7 @@ function isReflexSegment(tokens: string[], depth: number): boolean {
    }
    break;
   }
-  return j < tokens.length && isReflexTarget(tokens[j]!) && hasHookSubcommand(tokens, j + 1);
+  return j < tokens.length && isReflexTarget(tokens[j]!) ? parseHookSubcommand(tokens, j + 1) : null;
  }
 
  if (depth < 3) {
@@ -328,7 +406,7 @@ function isReflexSegment(tokens: string[], depth: number): boolean {
    while (j < tokens.length) {
     const arg = tokens[j]!;
     if (/^-[a-zA-Z]*c$/.test(arg)) {
-     return j + 1 < tokens.length && isReflexCommandDepth(tokens[j + 1]!, depth + 1);
+     return j + 1 < tokens.length ? matchReflexCommandDepth(tokens[j + 1]!, depth + 1) : null;
     }
     if (arg === "-o" || arg === "+o") {
      j += 2;
@@ -340,7 +418,7 @@ function isReflexSegment(tokens: string[], depth: number): boolean {
     }
     break;
    }
-   return false;
+   return null;
   }
   if (CMD_SHELLS.has(exeLower)) {
    let j = idx + 1;
@@ -349,21 +427,21 @@ function isReflexSegment(tokens: string[], depth: number): boolean {
    }
    const flag = tokens[j]?.toLowerCase();
    if ((flag === "/c" || flag === "/k") && j + 1 < tokens.length) {
-    if (tokens.length === j + 2) return isReflexCommandDepth(tokens[j + 1]!, depth + 1);
-    return isReflexSegment(tokens.slice(j + 1), depth + 1);
+    if (tokens.length === j + 2) return matchReflexCommandDepth(tokens[j + 1]!, depth + 1);
+    return matchReflexSegment(tokens.slice(j + 1), depth + 1);
    }
-   return false;
+   return null;
   }
   if (PWSH_SHELLS.has(exeLower)) {
    let j = idx + 1;
    while (j < tokens.length) {
     const lower = tokens[j]!.toLowerCase();
     if (lower === "-c" || lower === "-command") {
-     if (j + 1 >= tokens.length) return false;
-     if (tokens.length === j + 2) return isReflexCommandDepth(tokens[j + 1]!, depth + 1);
-     return isReflexSegment(tokens.slice(j + 1), depth + 1);
+     if (j + 1 >= tokens.length) return null;
+     if (tokens.length === j + 2) return matchReflexCommandDepth(tokens[j + 1]!, depth + 1);
+     return matchReflexSegment(tokens.slice(j + 1), depth + 1);
     }
-    if (lower === "-file" || lower === "-f") return false;
+    if (lower === "-file" || lower === "-f") return null;
     if (lower === "-executionpolicy" || lower === "-ep" || lower === "-windowstyle" || lower === "-w" || lower === "-inputformat" || lower === "-outputformat") {
      j += 2;
      continue;
@@ -374,19 +452,23 @@ function isReflexSegment(tokens: string[], depth: number): boolean {
     }
     break;
    }
-   return false;
+   return null;
   }
  }
 
- return false;
+ return null;
 }
 
-function isReflexCommandDepth(command: string, depth: number): boolean {
+function matchReflexCommandDepth(command: string, depth: number): ReflexHookFlags | null {
  const trimmed = command.trim();
- if (!trimmed) return false;
+ if (!trimmed) return null;
  const segments = tokenizeCommandSegments(trimmed);
- if (!segments) return false;
- return segments.some((seg) => isReflexSegment(seg, depth));
+ if (!segments) return null;
+ for (const seg of segments) {
+  const matched = matchReflexSegment(seg, depth);
+  if (matched !== null) return matched;
+ }
+ return null;
 }
 
 /**
@@ -396,17 +478,12 @@ function isReflexCommandDepth(command: string, depth: number): boolean {
  */
 export function isReflexHookCommand(command: unknown): boolean {
  if (typeof command !== "string") return false;
- return isReflexCommandDepth(command, 0);
+ return matchReflexCommandDepth(command, 0) !== null;
 }
 
 /** Parse and validate settings.json text while capturing formatting metadata. */
 export function parseClaudeSettings(raw: string, pathForError = "settings.json"): ParsedClaudeSettings {
- const hasBom = raw.startsWith("\uFEFF");
- const body = hasBom ? raw.slice(1) : raw;
- const eol: "\n" | "\r\n" = body.includes("\r\n") ? "\r\n" : "\n";
- const trailingNewline = body.endsWith("\n");
- const indentMatch = body.match(/(?:\r?\n)([ \t]+)\S/);
- const indent: string | number = indentMatch ? indentMatch[1]! : 2;
+ const { body, fmt } = detectTextFormat(raw);
 
  let parsed: unknown;
  try {
@@ -473,7 +550,7 @@ export function parseClaudeSettings(raw: string, pathForError = "settings.json")
   }
  }
 
- return { ok: true, doc: parsed, hasBom, eol, indent, trailingNewline };
+ return { ok: true, doc: parsed, ...fmt };
 }
 
 /**
@@ -503,6 +580,24 @@ export function mergeClaudeHooks(doc: Record<string, unknown>, scriptPath: strin
    continue;
   }
 
+  let preservedFlags: ReflexHookFlags | undefined;
+  for (const group of existing) {
+   if (!Array.isArray(group.hooks)) continue;
+   for (const h of group.hooks) {
+    if (!isPlainObject(h) || typeof h.command !== "string") continue;
+    const flags = matchReflexCommandDepth(h.command, 0);
+    if (hasExplicitReflexFlags(flags)) {
+     preservedFlags = flags;
+     break;
+    }
+   }
+   if (preservedFlags) break;
+  }
+
+  const targetCmd = preservedFlags ? reflexHookCommand(scriptPath, event, preservedFlags) : expectedCmd;
+  const targetEntry: ClaudeHookCommand = { type: "command", command: targetCmd, timeout: 10 };
+  const targetGroup: ClaudeHookGroup = { hooks: [targetEntry] };
+
   let keptReflexGroupIndex = -1;
   let eventChanged = false;
   const nextGroups: ClaudeHookGroup[] = [];
@@ -531,12 +626,12 @@ export function mergeClaudeHooks(doc: Record<string, unknown>, scriptPath: strin
       inner.length === 1 &&
       group.matcher === undefined &&
       first.type === "command" &&
-      first.command === expectedCmd &&
+      first.command === targetCmd &&
       first.timeout === 10;
      if (matchesExact) {
       nextGroups.push(group);
      } else {
-      const normalized: ClaudeHookGroup = { ...group, hooks: [expectedEntry] };
+      const normalized: ClaudeHookGroup = { ...group, hooks: [targetEntry] };
       if ("matcher" in normalized && !normalized.matcher) delete normalized.matcher;
       nextGroups.push(normalized);
       eventChanged = true;
@@ -558,7 +653,7 @@ export function mergeClaudeHooks(doc: Record<string, unknown>, scriptPath: strin
   }
 
   if (keptReflexGroupIndex === -1) {
-   nextGroups.push(expectedGroup);
+   nextGroups.push(targetGroup);
    eventChanged = true;
   }
 
@@ -624,258 +719,28 @@ export function unmergeClaudeHooks(doc: Record<string, unknown>): HooksTransform
  return { doc: nextDoc, changed, eventsAffected };
 }
 
-function splitDiffLines(text: string): string[] {
- if (text === "") return [];
- const lines = text.split("\n");
- if (lines.at(-1) === "") lines.pop();
- return lines;
-}
-
-interface DiffOp {
- type: " " | "-" | "+";
- line: string;
- oldLine?: number;
- newLine?: number;
-}
-
-/** Format a standard unified diff between two text strings. */
-export function formatUnifiedDiff(before: string, after: string, pathLabel: string): string {
- const beforeNorm = before.replaceAll("\r\n", "\n");
- const afterNorm = after.replaceAll("\r\n", "\n");
- if (beforeNorm === afterNorm) return "";
-
- const oldLines = splitDiffLines(beforeNorm);
- const newLines = splitDiffLines(afterNorm);
- const m = oldLines.length;
- const n = newLines.length;
- const beforeLabel = beforeNorm === "" ? "/dev/null" : pathLabel;
-
- const ops: DiffOp[] = [];
- if (m * n > 2_000_000) {
-  // Bounded prefix/suffix fallback to avoid quadratic blowup on huge files.
-  let prefix = 0;
-  while (prefix < m && prefix < n && oldLines[prefix] === newLines[prefix]) {
-   ops.push({ type: " ", line: oldLines[prefix]!, oldLine: prefix + 1, newLine: prefix + 1 });
-   prefix++;
-  }
-  let suffix = 0;
-  while (
-   suffix < m - prefix &&
-   suffix < n - prefix &&
-   oldLines[m - 1 - suffix] === newLines[n - 1 - suffix]
-  ) {
-   suffix++;
-  }
-  for (let i = prefix; i < m - suffix; i++) ops.push({ type: "-", line: oldLines[i]!, oldLine: i + 1 });
-  for (let j = prefix; j < n - suffix; j++) ops.push({ type: "+", line: newLines[j]!, newLine: j + 1 });
-  for (let k = 0; k < suffix; k++) {
-   const oi = m - suffix + k;
-   const ni = n - suffix + k;
-   ops.push({ type: " ", line: oldLines[oi]!, oldLine: oi + 1, newLine: ni + 1 });
-  }
- } else {
-  const cols = n + 1;
-  const dp = new Int32Array((m + 1) * cols);
-  for (let i = m - 1; i >= 0; i--) {
-   for (let j = n - 1; j >= 0; j--) {
-    if (oldLines[i] === newLines[j]) {
-     dp[i * cols + j] = dp[(i + 1) * cols + (j + 1)]! + 1;
-    } else {
-     const down = dp[(i + 1) * cols + j]!;
-     const right = dp[i * cols + (j + 1)]!;
-     dp[i * cols + j] = down >= right ? down : right;
-    }
-   }
-  }
-  let i = 0;
-  let j = 0;
-  while (i < m || j < n) {
-   if (i < m && j < n && oldLines[i] === newLines[j]) {
-    ops.push({ type: " ", line: oldLines[i]!, oldLine: i + 1, newLine: j + 1 });
-    i++;
-    j++;
-   } else if (i < m && (j === n || dp[(i + 1) * cols + j]! >= dp[i * cols + (j + 1)]!)) {
-    ops.push({ type: "-", line: oldLines[i]!, oldLine: i + 1 });
-    i++;
-   } else {
-    ops.push({ type: "+", line: newLines[j]!, newLine: j + 1 });
-    j++;
-   }
-  }
- }
-
- const CONTEXT = 3;
- const changeIndices: number[] = [];
- for (let k = 0; k < ops.length; k++) {
-  if (ops[k]!.type !== " ") changeIndices.push(k);
- }
- if (changeIndices.length === 0) return "";
-
- const hunks: Array<[number, number]> = [];
- for (const idx of changeIndices) {
-  const start = Math.max(0, idx - CONTEXT);
-  const end = Math.min(ops.length - 1, idx + CONTEXT);
-  const prev = hunks.at(-1);
-  if (prev && start <= prev[1] + 1) {
-   prev[1] = Math.max(prev[1], end);
-  } else {
-   hunks.push([start, end]);
-  }
- }
-
- const out: string[] = [`--- ${beforeLabel}`, `+++ ${pathLabel}`];
- for (const [start, end] of hunks) {
-  let oldCount = 0;
-  let newCount = 0;
-  let firstOld: number | undefined;
-  let firstNew: number | undefined;
-  for (let k = start; k <= end; k++) {
-   const op = ops[k]!;
-   if (op.type !== "+") {
-    oldCount++;
-    if (firstOld === undefined) firstOld = op.oldLine;
-   }
-   if (op.type !== "-") {
-    newCount++;
-    if (firstNew === undefined) firstNew = op.newLine;
-   }
-  }
-  let oldBefore = 0;
-  let newBefore = 0;
-  for (let k = 0; k < start; k++) {
-   if (ops[k]!.type !== "+") oldBefore++;
-   if (ops[k]!.type !== "-") newBefore++;
-  }
-  const oldStart = oldCount === 0 ? oldBefore : (firstOld ?? 1);
-  const newStart = newCount === 0 ? newBefore : (firstNew ?? 1);
-  out.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`);
-  for (let k = start; k <= end; k++) {
-   const op = ops[k]!;
-   out.push(`${op.type}${op.line}`);
-  }
- }
-
- return `${out.join("\n")}\n`;
-}
-
-function serializeSettings(
- doc: Record<string, unknown>,
- fmt: { hasBom: boolean; eol: "\n" | "\r\n"; indent: string | number; trailingNewline: boolean },
-): string {
- let json = JSON.stringify(doc, null, fmt.indent);
- if (fmt.eol === "\r\n") json = json.replace(/\n/g, "\r\n");
- if (fmt.trailingNewline) json += fmt.eol;
- if (fmt.hasBom) json = `\uFEFF${json}`;
- return json;
-}
-
-function writeRawBackup(settingsPath: string, rawBytes: Buffer, mode: number, now: () => Date): string {
- const safeTs = now().toISOString().replace(/[:.]/g, "-");
- const base = `${settingsPath}.bak-${safeTs}`;
- for (let attempt = 0; ; attempt++) {
-  const candidate = attempt === 0 ? base : `${base}-${attempt}`;
-  try {
-   writeFileSync(candidate, rawBytes, { flag: "wx", mode });
-   return candidate;
-  } catch (e) {
-   if ((e as NodeJS.ErrnoException).code === "EEXIST") continue;
-   throw e;
-  }
- }
-}
-
-function atomicWriteBytes(file: string, content: Buffer, mode: number): void {
- const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
- const wait = new Int32Array(new SharedArrayBuffer(4));
- try {
-  writeFileSync(tmp, content, { mode });
-  const deadline = Date.now() + 500;
-  for (; ;) {
-   try {
-    renameSync(tmp, file);
-    return;
-   } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code ?? "";
-    if (!["EPERM", "EACCES", "EBUSY"].includes(code) || Date.now() >= deadline) throw e;
-    Atomics.wait(wait, 0, 0, 10);
-   }
-  }
- } finally {
-  try {
-   rmSync(tmp, { force: true });
-  } catch {
-   // best-effort cleanup
-  }
- }
-}
-
 function resolveTarget(opts?: ClaudeSettingsOptions): { settingsPath: string; scriptPath: string; dryRun: boolean; now: () => Date } {
- const settingsPath = opts?.settingsPath ? resolve(opts.settingsPath) : claudeSettingsPath(opts?.configDir);
- const scriptPath = resolve(opts?.scriptPath ?? installedScript(reflexHome()));
+ const env = opts?.env ?? process.env;
+ const settingsPath = opts?.settingsPath ? resolve(opts.settingsPath) : claudeSettingsPath(opts?.configDir, env);
+ const scriptPath = resolve(opts?.scriptPath ?? installedScript(reflexHome(env)));
  const dryRun = opts?.dryRun === true;
  const now = opts?.now ?? (() => new Date());
  return { settingsPath, scriptPath, dryRun, now };
 }
 
 function checkNotSymlink(filePath: string, dryRun: boolean): ClaudeSettingsResult | undefined {
- try {
-  const dirSt = lstatSync(dirname(filePath));
-  if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) {
-   return {
-    ok: false,
-    path: filePath,
-    changed: false,
-    dryRun,
-    eventsAffected: [],
-    diff: "",
-    code: "SYMLINK_REFUSED",
-    error: dirSt.isSymbolicLink()
-     ? `Refusing symlinked Claude config directory: ${dirname(filePath)}`
-     : `Expected directory at ${dirname(filePath)}`,
-   };
-  }
- } catch (e) {
-  if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
-   return {
-    ok: false,
-    path: filePath,
-    changed: false,
-    dryRun,
-    eventsAffected: [],
-    diff: "",
-    code: "READ_ERROR",
-    error: `Failed to inspect ${dirname(filePath)}: ${e instanceof Error ? e.message : String(e)}`,
-   };
-  }
- }
- try {
-  const st = lstatSync(filePath);
-  if (st.isSymbolicLink()) {
-   return {
-    ok: false,
-    path: filePath,
-    changed: false,
-    dryRun,
-    eventsAffected: [],
-    diff: "",
-    code: "SYMLINK_REFUSED",
-    error: `Refusing symlinked Claude settings: ${filePath}`,
-   };
-  }
- } catch (e) {
-  if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-  return {
-   ok: false,
-   path: filePath,
-   changed: false,
-   dryRun,
-   eventsAffected: [],
-   diff: "",
-   code: "READ_ERROR",
-   error: `Failed to inspect ${filePath}: ${e instanceof Error ? e.message : String(e)}`,
-  };
- }
- return undefined;
+ const err = checkNotSymlinkFs(filePath);
+ if (!err) return undefined;
+ return {
+  ok: false,
+  path: filePath,
+  changed: false,
+  dryRun,
+  eventsAffected: [],
+  diff: "",
+  code: err.code,
+  error: err.error,
+ };
 }
 
 /**
@@ -892,12 +757,7 @@ export function installClaudeSettings(opts?: ClaudeSettingsOptions): ClaudeSetti
  let beforeBytes: Buffer | undefined;
  let beforeText = "";
  let fileMode = 0o600;
- let fmt: { hasBom: boolean; eol: "\n" | "\r\n"; indent: string | number; trailingNewline: boolean } = {
-  hasBom: false,
-  eol: "\n",
-  indent: 2,
-  trailingNewline: true,
- };
+ let fmt: TextFormat = DEFAULT_TEXT_FORMAT;
  let doc: Record<string, unknown> = {};
 
  if (exists) {
@@ -944,7 +804,7 @@ export function installClaudeSettings(opts?: ClaudeSettingsOptions): ClaudeSetti
   return { ok: true, path: settingsPath, changed: false, dryRun, eventsAffected: [], diff: "" };
  }
 
- const afterText = serializeSettings(merged.doc, fmt);
+ const afterText = serializeJsonWithFormat(merged.doc, fmt);
  const diffBefore = fmt.hasBom && beforeText.startsWith("\uFEFF") ? beforeText.slice(1) : beforeText;
  const diffAfter = fmt.hasBom && afterText.startsWith("\uFEFF") ? afterText.slice(1) : afterText;
  const diff = formatUnifiedDiff(diffBefore, diffAfter, settingsPath);
@@ -1038,13 +898,13 @@ export function uninstallClaudeSettings(opts?: ClaudeSettingsOptions): ClaudeSet
   return { ok: true, path: settingsPath, changed: false, dryRun, eventsAffected: [], diff: "" };
  }
 
- const fmt = {
+ const fmt: TextFormat = {
   hasBom: parsed.hasBom,
   eol: parsed.eol,
   indent: parsed.indent,
   trailingNewline: parsed.trailingNewline,
  };
- const afterText = serializeSettings(unmerged.doc, fmt);
+ const afterText = serializeJsonWithFormat(unmerged.doc, fmt);
  const diffBefore = fmt.hasBom && beforeText.startsWith("\uFEFF") ? beforeText.slice(1) : beforeText;
  const diffAfter = fmt.hasBom && afterText.startsWith("\uFEFF") ? afterText.slice(1) : afterText;
  const diff = formatUnifiedDiff(diffBefore, diffAfter, settingsPath);

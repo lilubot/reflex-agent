@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { posix, win32 } from "node:path";
-import { outsideOf, parseBinding, parseSubagentBinding } from "../../src/core/bind.ts";
+import { outsideOf, parseBinding, parseSubagentBinding, validateWriteRoots } from "../../src/core/bind.ts";
 
 describe("parseSubagentBinding with kind=<role>", () => {
  test("parses standalone kind=, combined write;flow;kind in any order, and CRLF", () => {
@@ -41,5 +41,18 @@ describe("parseSubagentBinding with kind=<role>", () => {
   expect(outsideOf({ roots: [] }, "/repo", "/home/u", { tool: "write", targets: ["/repo/a.ts"] }, posix)).toBe("write /repo/a.ts");
   expect(outsideOf({ roots: ["/repo/src"] }, "/repo", "/home/u", { tool: "write", targets: ["src/a.ts"] }, posix)).toBeUndefined();
   expect(outsideOf({ roots: ["/repo/src"] }, "/repo", "/home/u", { tool: "write", targets: ["docs/a.md"] }, posix)).toBe("write docs/a.md");
+ });
+
+ test("validateWriteRoots accepts $ROOT children starting with two dots while rejecting parent escapes", () => {
+  expect(validateWriteRoots(["$ROOT/..reports"], "/home/u", posix, "/opt/proj")).toEqual(["/opt/proj/..reports"]);
+  expect(validateWriteRoots(["$ROOT/.../nested"], "/home/u", posix, "/opt/proj")).toEqual(["/opt/proj/.../nested"]);
+  expect(validateWriteRoots(["$ROOT/.."], "/home/u", posix, "/opt/proj")).toBeUndefined();
+  expect(validateWriteRoots(["$ROOT/../escape"], "/home/u", posix, "/opt/proj")).toBeUndefined();
+  expect(validateWriteRoots(["$ROOT/a/../../escape"], "/home/u", posix, "/opt/proj")).toBeUndefined();
+
+  expect(validateWriteRoots(["$ROOT\\..reports"], "C:\\home\\u", win32, "C:\\opt\\proj")).toEqual(["c:/opt/proj/..reports"]);
+  expect(validateWriteRoots(["$ROOT/.."], "C:\\home\\u", win32, "C:\\opt\\proj")).toBeUndefined();
+  expect(validateWriteRoots(["$ROOT/../escape"], "C:\\home\\u", win32, "C:\\opt\\proj")).toBeUndefined();
+  expect(validateWriteRoots(["$ROOT/D:/other"], "C:\\home\\u", win32, "C:\\opt\\proj")).toBeUndefined();
  });
 });

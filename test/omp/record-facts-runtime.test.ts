@@ -57,7 +57,7 @@ function stacked(...sources: [string, string][]) {
 }
 
 test('refused out-of-turn act keeps a force-enabled yield restorable with its facts and owner', () => {
- const h = stacked(['wait.md', '---\nflow: 1\nstart: prompt text~^go$\n---\n## facts\noutcome: done | wait\n## inspect\nwhen: outcome=?\nact: command~^tool review$\nforce: bash\nok: text~^done$ => outcome=done\nok: text~^wait$ => outcome=wait\nReview.\n## reviewed\nwhen: outcome=done\nterminal: done\nReviewed.\n## pending\nwhen: outcome=wait\nterminal: wait\nowner: alice\nNova owns it.\n']);
+ const h = stacked(['wait.md', '---\nflow: 1\nstart: prompt text~^go$\n---\n## facts\noutcome: done | wait\n## inspect\nwhen: outcome=?\nact: command~^tool review$\nforce: bash\nok: text~^done$ => outcome=done\nok: text~^wait$ => outcome=wait\nReview.\n## reviewed\nwhen: outcome=done\nterminal: done\nReviewed.\n## pending\nwhen: outcome=wait\nterminal: wait\nowner: alice\nAlice owns it.\n']);
  h.rt.start('prompt', { text: 'go' }); h.rt.stepText();
  h.rt.guardTool({ tool: 'bash', command: 'tool review' }, 'c1'); h.rt.result('c1', 'wait', false);
  expect(h.snapshots.at(-1)!.stack).toMatchObject({ disposition: 'Yield', yieldOwner: { owner: 'alice' } });

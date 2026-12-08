@@ -32,7 +32,7 @@ test("CLI refuses multi-envelope --out and writes deterministic per-group files"
  const home=mkdtempSync(join(tmpdir(),"reflex-export-cli-"));
  try {
   mkdirSync(join(home,"log"));
-  for(const runtime of ["omp","pi","claude-code","codex"]) {
+  for(const runtime of ["omp","pi","claude-code","codex","antigravity","hermes","openclaw"]) {
    const rows=[
     {ts:1704067200000,kind:"session",session:"writer",root:"/private",project:runtime,host:runtime,active:1,shadow:0},
     {ts:1704067200001,kind:"fired",session:"writer",root:"/private",hash:"a".repeat(64),event:"prompt",action:"inject",delivered:true,shadow:false,snippet:"secret"},
@@ -45,8 +45,8 @@ test("CLI refuses multi-envelope --out and writes deterministic per-group files"
   const dir=join(home,"exports");
   expect(run("--out-dir",dir).exitCode).toBe(0);
   const exports=exportHome(home,"2024-01-01");
-  expect(exports).toHaveLength(4);
-  expect(exports.map(e=>e.runtime)).toEqual(["claude-code","codex","omp","pi"]);
+  expect(exports).toHaveLength(7);
+  expect(exports.map(e=>e.runtime)).toEqual(["antigravity","claude-code","codex","hermes","omp","openclaw","pi"]);
   for(const envelope of exports) {
    expect(envelope.rules[0]!.treated!.usage.cost_usd).toEqual({n:0,sum:0});
    expect(envelope.rules[0]!.treated!.usage.tokens_in).toEqual({n:1,sum:4});

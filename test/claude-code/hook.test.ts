@@ -1242,4 +1242,50 @@ describe("terminal Claude Code segment usage", () => {
   expect(ctx(onlyPaths).additionalContext).toContain("SRC_GLOB_HIT");
   expect(ctx(onlyPaths).additionalContext).toContain('Flow glob-flow, step "step1": Edit tests next.');
  });
+
+ test("CLI: malformed hook options exit 0 with no verdict, while ordinary CLI flag errors still exit 2", () => {
+  const badHookTail = spawnSync(process.execPath, [MAIN, "hook", "PreToolUse", "--provider"], {
+   input: JSON.stringify({ session_id: "s-bad-flag", cwd: root, tool_name: "Bash", tool_input: { command: "ls" } }),
+   encoding: "utf8",
+  });
+  expect(badHookTail.status).toBe(0);
+  expect(badHookTail.stdout.trim()).toBe("");
+
+  const badHookLead = spawnSync(process.execPath, [MAIN, "--home", "--kind", "lead", "hook", "PreToolUse"], {
+   input: JSON.stringify({ session_id: "s-bad-flag2", cwd: root }),
+   encoding: "utf8",
+  });
+  expect(badHookLead.status).toBe(0);
+  expect(badHookLead.stdout.trim()).toBe("");
+
+  const badCli = spawnSync(process.execPath, [MAIN, "status", "--home"], { encoding: "utf8" });
+  expect(badCli.status).toBe(2);
+  expect(badCli.stderr).toContain("--home requires a value");
+ });
+
+ test("CLI: settings includes explicit --home in generated hook commands while preserving explicit script path and default behavior", () => {
+  const customHome = temp("custom-home");
+  const withHome = spawnSync(process.execPath, [MAIN, "--home", customHome, "settings"], { encoding: "utf8" });
+  expect(withHome.status).toBe(0);
+  const parsedWithHome = JSON.parse(withHome.stdout) as { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
+  const expectedScript = installedScript(customHome);
+  expect(parsedWithHome.hooks.PreToolUse![0]!.hooks[0]!.command).toBe(
+   `node '${expectedScript}' --home '${customHome}' hook PreToolUse`,
+  );
+
+  // Explicit script path is preserved alongside --home
+  const customScript = join(customHome, "bin", "custom-cc.js");
+  const withBoth = spawnSync(process.execPath, [MAIN, "--home", customHome, "settings", customScript], { encoding: "utf8" });
+  expect(withBoth.status).toBe(0);
+  const parsedWithBoth = JSON.parse(withBoth.stdout) as { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
+  expect(parsedWithBoth.hooks.PreToolUse![0]!.hooks[0]!.command).toBe(
+   `node '${customScript}' --home '${customHome}' hook PreToolUse`,
+  );
+
+  // Without --home, default behavior omits --home flag
+  const withoutHome = spawnSync(process.execPath, [MAIN, "settings", customScript], { encoding: "utf8" });
+  expect(withoutHome.status).toBe(0);
+  const parsedWithoutHome = JSON.parse(withoutHome.stdout) as { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> };
+  expect(parsedWithoutHome.hooks.PreToolUse![0]!.hooks[0]!.command).toBe(`node '${customScript}' hook PreToolUse`);
+ });
 });

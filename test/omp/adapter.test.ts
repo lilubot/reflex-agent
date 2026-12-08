@@ -12,7 +12,7 @@ import type { ExtensionAPI, SessionEntry } from "@oh-my-pi/pi-coding-agent";
 import { parseReflex, projectKey, sha256 } from "../../src/core/index.ts";
 import reflex, { createReflexExtension } from "../../src/omp/index.ts";
 import { identityDigest, learn, readPool } from "../../src/loop/index.ts";
-import type { HostProvider, LogRow, Reflex } from "../../src/types.ts";
+import type { HostProvider, HostProviderContext, LogRow, Reflex } from "../../src/types.ts";
 import type { Judge } from "../../src/core/judge.ts";
 import { canonicalJudgeSignal, parseCapturedJudge } from "../../src/core/judge.ts";
 import { resolveSignal } from "../../src/runtime/index.ts";
@@ -3777,5 +3777,247 @@ describe("HostProvider hardening & minor notes", () => {
 
   await expect(fake.emit("session_tree", { newLeafId: "leaf-2" })).resolves.toBeUndefined();
   expect(observed?.claim).toEqual({ thread: "thr_fallback" });
+ });
+});
+
+describe("HostProvider contract: blockForTool, keepBlockedForTurn, tool history, and async onSignal", () => {
+ const bash = (command: string, toolCallId = "b1") => ({ toolName: "bash", toolCallId, input: { command } });
+ const spent = (fake: Pi) => fake.entries().filter((e) => e.customType === "dev.reflex.spent");
+ const toolResult = (command: string, text: string, toolCallId = "b1", isError = false) => ({
+   toolName: "bash",
+   toolCallId,
+   isError,
+   details: { exitCode: isError ? 1 : 0 },
+   content: [{ type: "text", text }],
+   input: { command },
+ });
+
+ test("blockForTool marks an eligible un-matched tool block, spends it once, and ignores shadow rules", async () => {
+   mkdirSync(join(home, "packs", "custom"), { recursive: true });
+   writeFileSync(join(home, "packs", "custom", "cp-gate.md"), "---\non: tool\nmatch: command~^never-match-cp$\ndo: block\nonce: session\n---\nAttach a thread before copying.\n");
+   writeFileSync(join(home, "packs", "custom", "mv-shadow.md"), "---\non: tool\nmatch: command~^never-match-mv$\ndo: block\nonce: session\nstate: shadow\n---\nShadow copy.\n");
+   const seen: string[] = [];
+   const fake = makePi(repo);
+   createReflexExtension({
+     providers: [{
+       id: "block-for-tool",
+       blockForTool(rule, signal) {
+         seen.push(`${rule.id}:${signal.fields.command ?? ""}`);
+         return signal.fields.command === "cp a b" || signal.fields.command === "mv a b";
+       },
+     }],
+   })(fake.pi);
+   await fake.emit("session_start", {});
+
+   expect(await fake.emit("tool_call", bash("ls"))).toBeUndefined();
+   const blocked = await fake.emit("tool_call", bash("cp a b", "b2")) as { block?: boolean; reason?: string } | undefined;
+   expect(blocked?.block).toBe(true);
+   expect(blocked?.reason).toContain("Attach a thread before copying.");
+   expect(blocked?.reason).toContain("— reflex pack/cp-gate");
+   expect(spent(fake)).toHaveLength(1);
+   const callsAfterSpend = seen.length;
+   // Same turn: the spent block is a shadow, and a shadow rule never fires through blockForTool.
+   // Repeat a command that would trigger blockForTool if invoked again and verify the callback trace does not grow.
+   expect(await fake.emit("tool_call", bash("cp a b", "b3"))).toBeUndefined();
+   expect(await fake.emit("tool_call", bash("mv a b", "b4"))).toBeUndefined();
+   expect(spent(fake)).toHaveLength(1);
+   expect(seen).toHaveLength(callsAfterSpend);
+   expect(seen).toContain("cp-gate:cp a b");
+   expect(seen.some((line) => line.startsWith("mv-shadow:"))).toBe(false);
+ });
+
+ test("blockForTool honors when: kind:, model~, and env: runtime metadata in OMP", async () => {
+   mkdirSync(join(home, "packs", "custom"), { recursive: true });
+   writeFileSync(
+     join(home, "packs", "custom", "meta-gate.md"),
+     "---\non: tool\nwhen: kind:reviewer, model~^claude, env:prod\nmatch: command~^never-match$\ndo: block\n---\nScoped OMP provider block.\n",
+   );
+   const prevKind = process.env.REFLEX_KIND;
+   const prevModel = process.env.REFLEX_MODEL;
+   const prevEnv = process.env.REFLEX_ENV;
+   process.env.REFLEX_KIND = "reviewer";
+   process.env.REFLEX_MODEL = "claude-opus-4";
+   process.env.REFLEX_ENV = "prod";
+   try {
+     const fake = makePi(repo);
+     createReflexExtension({
+       providers: [{ id: "meta-prov", blockForTool: () => true }],
+     })(fake.pi);
+     await fake.emit("session_start", {});
+
+     const blocked = await fake.emit("tool_call", bash("cp a b", "m1")) as { block?: boolean; reason?: string } | undefined;
+     expect(blocked?.block).toBe(true);
+     expect(blocked?.reason).toContain("Scoped OMP provider block.");
+
+     process.env.REFLEX_ENV = "staging";
+     expect(await fake.emit("tool_call", bash("cp a b", "m2"))).toBeUndefined();
+   } finally {
+     if (prevKind === undefined) delete process.env.REFLEX_KIND; else process.env.REFLEX_KIND = prevKind;
+     if (prevModel === undefined) delete process.env.REFLEX_MODEL; else process.env.REFLEX_MODEL = prevModel;
+     if (prevEnv === undefined) delete process.env.REFLEX_ENV; else process.env.REFLEX_ENV = prevEnv;
+   }
+ });
+
+ test("keepBlockedForTurn keeps a spent tool block armed for same-turn siblings; turn_start re-arms", async () => {
+   mkdirSync(join(home, "packs", "custom"), { recursive: true });
+   writeFileSync(join(home, "packs", "custom", "gate.md"), "---\non: tool\nmatch: command~^(?:cp|mv)\\s\ndo: block\nonce: session\n---\nAttach a thread before changing files.\n");
+   const kept: string[] = [];
+   const fake = makePi(repo);
+   createReflexExtension({
+     providers: [{
+       id: "keep-blocked",
+       keepBlockedForTurn(rule) { kept.push(rule.id); return true; },
+     }],
+   })(fake.pi);
+   await fake.emit("session_start", {});
+
+   expect(await fake.emit("tool_call", bash("cp a b", "b1"))).toMatchObject({ block: true });
+   expect(await fake.emit("tool_call", bash("mv a b", "b2"))).toMatchObject({ block: true });
+   expect(spent(fake)).toHaveLength(1);
+   expect(kept).toEqual(["gate", "gate"]); // consulted for each refused delivery
+   await fake.emit("turn_start", {});
+   expect(await fake.emit("tool_call", bash("mv c d", "b3"))).toBeUndefined();
+   expect(spent(fake)).toHaveLength(1);
+ });
+
+ test("keepBlockedForTurn false demotes the spent block for same-turn siblings", async () => {
+   mkdirSync(join(home, "packs", "custom"), { recursive: true });
+   writeFileSync(join(home, "packs", "custom", "gate.md"), "---\non: tool\nmatch: command~^(?:cp|mv)\\s\ndo: block\nonce: session\n---\nAttach a thread before changing files.\n");
+   const fake = makePi(repo);
+   createReflexExtension({ providers: [{ id: "no-keep", keepBlockedForTurn: () => false }] })(fake.pi);
+   await fake.emit("session_start", {});
+
+   expect(await fake.emit("tool_call", bash("cp a b", "b1"))).toMatchObject({ block: true });
+   expect(await fake.emit("tool_call", bash("mv a b", "b2"))).toBeUndefined();
+   expect(spent(fake)).toHaveLength(1);
+ });
+
+ test("tool provider context carries toolHistory, getBranch, command, and result warn", async () => {
+   mkdirSync(join(home, "packs", "custom"), { recursive: true });
+   writeFileSync(join(home, "packs", "custom", "block.md"), "---\non: tool\nmatch: command~^block\\b\ndo: block\n---\nBase refusal.\n");
+   let toolCtx: HostProviderContext | undefined;
+   const fake = makePi(repo);
+   createReflexExtension({
+     providers: [{
+       id: "ctx-provider",
+       async enrichRefusal(_rule, _signal, ctx) { toolCtx = ctx; return undefined; },
+       onSignal(signal, _raw, ctx) { if (signal.event === "result" && ctx.errorKnown) ctx.warn?.("provider warning"); },
+     }],
+   })(fake.pi);
+   await fake.emit("session_start", {});
+
+   await fake.emit("tool_call", bash("echo first", "t1"));
+   await fake.emit("tool_call", { toolName: "write", toolCallId: "t2", input: { path: "f.md", content: "x" } });
+   const blocked = await fake.emit("tool_call", bash("block now", "b3")) as { block?: boolean } | undefined;
+   expect(blocked?.block).toBe(true);
+   expect(toolCtx?.command).toBe("block now");
+   expect(toolCtx?.toolHistory?.lines).toEqual(["bash echo first", "write f.md", "bash block now"]);
+   expect(toolCtx?.toolHistory?.index).toBe(2);
+   expect(toolCtx?.toolHistory?.rules.some((r) => r.id === "block")).toBe(true);
+   expect(toolCtx?.getBranch?.()).toEqual(fake.entries());
+
+   await fake.emit("tool_result", toolResult("block now", "ok", "b3"));
+   expect(fake.notifies).toContain("provider warning");
+
+   // Next turn resets toolHistory to the current turn window and turn-relative index
+   await fake.emit("before_agent_start", { prompt: "second turn", systemPrompt: "sys" });
+   const blocked2 = await fake.emit("tool_call", bash("block again", "b4")) as { block?: boolean } | undefined;
+   expect(blocked2?.block).toBe(true);
+   expect(toolCtx?.toolHistory?.lines).toEqual(["bash block again"]);
+   expect(toolCtx?.toolHistory?.index).toBe(0);
+   expect(toolCtx?.toolHistory?.rules.some((r) => r.id === "block")).toBe(true);
+ });
+
+ test("restoreBranch normalizes Windows backslash spend keys for command-keyed rules and preserves legacy hash entries", async () => {
+   mkdirSync(join(home, "packs", "custom"), { recursive: true });
+   const cmdRulePath = join(home, "packs", "custom", "cmd-once.md");
+   const legacyRulePath = join(home, "packs", "custom", "legacy-once.md");
+   writeFileSync(cmdRulePath, "---\non: tool\nmatch: command~^deploy$\ndo: block\nonce: session\n---\nDeploy once.\n");
+   writeFileSync(legacyRulePath, "---\non: tool\nmatch: command~^migrate$\ndo: block\nonce: session\n---\nMigrate once.\n");
+
+   const fake1 = makePi(repo);
+   createReflexExtension()(fake1.pi);
+   await fake1.emit("session_start", {});
+   expect(await fake1.emit("tool_call", bash("deploy", "d1"))).toMatchObject({ block: true });
+   expect(await fake1.emit("tool_call", bash("migrate", "m1"))).toMatchObject({ block: true });
+   const spendEntries = spent(fake1);
+   expect(spendEntries).toHaveLength(2);
+   const legacyHash = (spendEntries[1]!.data as { hash: string }).hash;
+
+   // Simulate restoring a branch containing a Windows backslash key for cmd-once and a legacy hash-only entry for legacy-once
+   const fake2 = makePi(repo);
+   fake2.useBranch([
+     { type: "custom", customType: "dev.reflex.spent", data: { key: cmdRulePath.replace(/\//g, "\\") } },
+     { type: "custom", customType: "dev.reflex.spent", data: { hash: legacyHash } },
+   ]);
+   createReflexExtension()(fake2.pi);
+   await fake2.emit("session_start", {});
+
+   // Both rules must remain spent after restore
+   expect(await fake2.emit("tool_call", bash("deploy", "d2"))).toBeUndefined();
+   expect(await fake2.emit("tool_call", bash("migrate", "m2"))).toBeUndefined();
+ });
+
+ test("async onSignal is awaited on tool results before getClaim is collected", async () => {
+   const entered = Promise.withResolvers<void>();
+   const release = Promise.withResolvers<void>();
+   let claim: { thread: string } | undefined;
+   let observed: { claim?: { thread: string } } | undefined;
+   let calls = 0;
+   const fake = makePi(repo);
+   createReflexExtension({
+     observe: (state) => { observed = state; },
+     providers: [{
+       id: "async-signal",
+       getClaim: () => claim,
+       async onSignal(signal) {
+         if (signal.event !== "result") return;
+         calls++;
+         entered.resolve();
+         await release.promise;
+         claim = { thread: "thr_async" };
+       },
+     }],
+   })(fake.pi);
+   await fake.emit("session_start", {});
+
+   const pending = fake.emit("tool_result", toolResult("echo hi", "ok", "b1"));
+   await entered.promise;
+   expect(observed?.claim).toBeUndefined(); // the result handler is still awaiting onSignal
+   release.resolve();
+   expect(await pending).toBeUndefined();
+   expect(calls).toBe(1);
+   expect(observed?.claim).toEqual({ thread: "thr_async" });
+ });
+
+ test("an async onSignal that settles after a session switch is discarded", async () => {
+   const entered = Promise.withResolvers<void>();
+   const release = Promise.withResolvers<void>();
+   let claim: { thread: string } | undefined;
+   let observed: { claim?: { thread: string } } | undefined;
+   const fake = makePi(repo);
+   createReflexExtension({
+     observe: (state) => { observed = state; },
+     providers: [{
+       id: "stale-signal",
+       getClaim: () => claim,
+       async onSignal(signal) {
+         if (signal.event !== "result") return;
+         entered.resolve();
+         await release.promise;
+         if (signal.event === "result") claim = { thread: "thr_stale" };
+       },
+     }],
+   })(fake.pi);
+   await fake.emit("session_start", {});
+
+   const pending = fake.emit("tool_result", toolResult("echo hi", "ok", "b1"));
+   await entered.promise;
+   fake.ctx.sessionManager.getSessionId = () => "session-B";
+   fake.useBranch([]);
+   await fake.emit("session_switch", { reason: "new" });
+   release.resolve();
+   expect(await pending).toBeUndefined();
+   expect(observed?.claim).toBeUndefined();
  });
 });

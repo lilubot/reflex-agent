@@ -1,6 +1,6 @@
 ---
 name: reflex
-description: Set up Reflex across Claude Code, Codex CLI, Vanilla Pi, and OMP, author Grammar v1.1 rules and Flow v1 workflows, compile SKILL.md files into shadow flows, and self-verify with reflex check and reflex trace.
+description: Set up Reflex across Claude Code, Codex CLI, Vanilla Pi, OMP, Antigravity, Hermes Agent, and OpenClaw, author Grammar v1.1 rules and Flow v1 workflows, compile SKILL.md files into shadow flows, and self-verify with reflex check and reflex trace.
 ---
 
 # Reflex

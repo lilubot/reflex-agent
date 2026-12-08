@@ -1,8 +1,8 @@
 # Reflex record facts and flow Directors
 
-Status: design contracts, not runtime implementation. Baseline: `reflex` main `383d202`. R1 and R2 below are separate implementation PRs; neither changes a fleet runtime pin.
+Status: design contracts, not runtime implementation. R1 and R2 below are separate implementation PRs; neither changes a shared runtime pin.
 
-Authority: owner ruling 2026-11-12, approves P0-2 Directors/F2, conformance-first, shadow-first and additive `dev.reflex.flow` snapshots. This supersedes the F2 exclusion in `2026-10-16-reflex-flows-design.md` §§9.1/12, not SPEC §13 until the implementation lands. R1 implements P0-1; R2 implements P0-2. The unrelated registry design also uses R1/R2 phase names.
+Scope (2026-11-12): P0-2 Directors/F2, conformance-first, shadow-first and additive `dev.reflex.flow` snapshots. This supersedes the F2 exclusion in `2026-10-16-reflex-flows-design.md` §§9.1/12, not SPEC §13 until the implementation lands. R1 implements P0-1; R2 implements P0-2. The unrelated registry design also uses R1/R2 phase names.
 
 ## 1. Baseline and limits
 
@@ -182,7 +182,7 @@ OMP adapter tests use real single/batch/custom-message fixtures, long output, im
 
 ### 2.7 Shadow, rollout and acceptance
 
-Land corpus/decoder fixtures first, then core intake and adapter wiring in one R1 PR, together with SPEC/types and the conformance README. Shadow the migrated source flow beside the existing pack; do not change the active pack automatically. Review every accepted set's original call/run/source, stale rejection, malformed completion and zero-fact running return. Promote one pack explicitly only after its fixture replay and live shadow trace are clean. Fleet adoption is a later pin bump, not part of this PR. Recovery from unsupported completion shapes is the declared synchronous read.
+Land corpus/decoder fixtures first, then core intake and adapter wiring in one R1 PR, together with SPEC/types and the conformance README. Shadow the migrated source flow beside the existing pack; do not change the active pack automatically. Review every accepted set's original call/run/source, stale rejection, malformed completion and zero-fact running return. Promote one pack explicitly only after its fixture replay and live shadow trace are clean. Multi-host adoption is a later pin bump, not part of this PR. Recovery from unsupported completion shapes is the declared synchronous read.
 
 R1 acceptance: a real OMP background producer advances its original run exactly once on final completion, never on its running return; re-entry/step binding, error routing, pending restoration and caps hold; a direct current-run source read routes ledger-derived facts while echo/stale/unadmitted output cannot; synchronous behavior remains conformant on both hosts; unsupported host shapes are visible and apply no assignments. The implementation author runs targeted `bun test` files, then the repository's `pnpm check` gate. This design-only change runs no gates.
 

@@ -50,7 +50,16 @@ export interface ArgsMatcher {
  regex: RegExp;
  source: string;
 }
-export type AtomMatcher = RegexMatcher | CmdMatcher | GlobMatcher | ArgsMatcher;
+/** `count>=N:<field>~<regex>` / `repeat>=N:<field>~<regex>` over a multi-line stop field (SPEC §2 form 5). */
+export interface LinesMatcher {
+ kind: "lines";
+ mode: "count" | "repeat";
+ min: number;
+ field: "session_tools" | "tools";
+ regex: RegExp;
+ source: string;
+}
+export type AtomMatcher = RegexMatcher | CmdMatcher | GlobMatcher | ArgsMatcher | LinesMatcher;
 /** Flow matchers support deterministic atoms, comma-AND, and `|` OR (no `llm:` predicates). */
 export type FlowMatcher =
  | AtomMatcher
@@ -525,7 +534,7 @@ export type UsageSums = {
  cost_basis?: "actual" | "estimate" | "mixed";
 };
 export type LogRow = (
- /** `host`/`session`: the writing harness and writer session; bundled hosts write `host: "omp" | "pi" | "claude-code" | "codex"`; legacy headers may omit provenance */
+ /** `host`/`session`: the writing harness and writer session; bundled hosts write `host: "omp" | "pi" | "claude-code" | "codex" | "antigravity" | "hermes" | "openclaw"`; legacy headers may omit provenance */
  | { ts: number; kind: "session"; project: string; active: number; shadow: number; host?: string; hostVersion?: string; hostRulebook?: string; session?: string; root?: string }
 /** `thread`/`task`: the writer session's work binding (§9 work correlation), on prompt/tool/result/fired/stop/flow rows only; `agent`/`parent`: subagent identity (§9), same rows, written only by subagent writers */
  | ({ ts: number; kind: "prompt"; text: string; session?: string; root?: string; thread?: string; task?: string; agent?: string; parent?: string } & SignalEvidence)
@@ -572,13 +581,21 @@ export interface Application {
 
 /** Home layout (`$REFLEX_HOME` or `~/.reflex`): `*.md` (user), `packs/<name>/*.md`, `log/`, `learned/<project.key>/`, `learned/_harness/` (pooled learned injects), `trust.json`, `config.json`, `report.json` (the OMP `/reflex report` command's own state: it reads and rewrites the lastView stamp, #82). */
 
-/** Counts-only private fleet wire contract; authenticated leaf identity is transport-only. */
+/** Counts-only multi-host telemetry wire contract; authenticated client identity is transport-only. */
 export type EvidenceArm = {
  n: number;
  recovered: number;
  usage: Pick<UsageSums, "tokens_in" | "tokens_out" | "cost_usd" | "elapsed_ms">;
 };
-export const KNOWN_HOSTS = ["omp", "pi", "claude-code", "codex"] as const;
+export const KNOWN_HOSTS = [
+ "omp",
+ "pi",
+ "claude-code",
+ "codex",
+ "antigravity",
+ "hermes",
+ "openclaw",
+] as const;
 export type KnownHostName = (typeof KNOWN_HOSTS)[number];
 /** Bundled host adapter contracts (SPEC §13.9). Known hosts plus extensible kebab-case ids. Unknown never means absent. */
 export type HostName = KnownHostName | (string & {});
@@ -734,6 +751,12 @@ export interface HostProviderContext {
  exec?(cmd: string, args: string[], opts?: { timeout?: number; cwd?: string; signal?: AbortSignal }): Promise<HostExecResult>;
  /** Persist a host session custom entry (guarded against stale async session switches by the runtime). */
  persist?(customType: string, data?: unknown): void;
+ /** Tool-call history for the current turn, ending at the call being evaluated (`index` is its position). */
+ toolHistory?: { lines: readonly string[]; index: number; rules: readonly Reflex[] };
+ /** Read the host session branch safely; an unreadable branch yields an empty list. */
+ getBranch?(): readonly SessionEntry[];
+ /** Surface a host diagnostic (OMP: `ui.notify(message, "warning")`). */
+ warn?(message: string): void;
 }
 
 export interface ExternalFlowObservation {
@@ -760,6 +783,17 @@ export interface HostProvider {
  /** Synchronous pre-evaluation tool exemption. Returning `true` skips `rule` without spending `once:`; throws fail closed (`false`). */
  exemptTool?(rule: Reflex, signal: Signal, ctx?: HostProviderContext): boolean;
  /**
+  * Keep a spent `once: session` tool block active for the rest of its host turn so sibling calls
+  * of one response are refused together; the allowance is still persisted once.
+  */
+ keepBlockedForTurn?(rule: Reflex): boolean;
+ /**
+  * Synchronous pre-block check for an eligible active `do: block` tool rule whose static matcher
+  * did not match (`true` marks it firing). Used for shell mutations the pack regex cannot express.
+  * Throws are treated as no match (`false`).
+  */
+ blockForTool?(rule: Reflex, signal: Signal): boolean;
+ /**
   * Async pre-block check invoked ONLY when `rule` actively matched and would block (`do: block`).
   * Returning `true` allows the call without spending `once:`; `false`, throw, or timeout keeps blocking.
   */
@@ -774,7 +808,7 @@ export interface HostProvider {
   */
  observeExternalFlow?(flow: Flow, run: FlowRunSnapshot | undefined, ctx: HostProviderContext): Promise<ExternalFlowObservation | undefined>;
  /** Observe a normalized signal and raw host event (e.g. to track claims or confirmation receipts). */
- onSignal?(signal: Signal, rawEvent: unknown, ctx: HostProviderContext): void;
+ onSignal?(signal: Signal, rawEvent: unknown, ctx: HostProviderContext): void | Promise<void>;
  /** Restore provider session state from selected branch entries on start/branch/compaction. */
  onRestore?(entries: readonly SessionEntry[], ctx: HostProviderContext): void;
  /** Reset provider session state when the host control session changes. */

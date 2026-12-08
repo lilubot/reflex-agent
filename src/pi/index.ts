@@ -1487,7 +1487,7 @@ function bindPiReflex(pi: PiExtensionAPI, options: PiReflexExtensionOptions): vo
       const promptText = typeof event?.prompt === "string" ? event.prompt : "";
       const promptVeto = hostProfile("pi").promptVeto === "input-handled";
       const promptSignal = { event: "prompt", fields: { text: promptText } } as const;
-      notifyOnSignal(providers, promptSignal, event, buildProviderCtx(ctx.cwd));
+      await notifyOnSignal(providers, promptSignal, event, buildProviderCtx(ctx.cwd));
       if (ctx.agent?.kind === "sub") {
         if (!promptVeto) return undefined;
         ensureSubBinding(ctx);
@@ -1666,7 +1666,7 @@ function bindPiReflex(pi: PiExtensionAPI, options: PiReflexExtensionOptions): vo
       state.controlSessionId === controlSessionId &&
       state.judgeGeneration === judgeGeneration;
     const pCtx = buildProviderCtx(ctx.cwd, { command, commandCwd: str(toolArgs?.cwd), toolInput: toolArgs });
-    notifyOnSignal(providers, signal, event, pCtx);
+    await notifyOnSignal(providers, signal, event, pCtx);
     let resolution = await resolve(armed(ctx, signal, pCtx), signal, activeFlows);
     if (!resolution || !isCurrent()) return undefined;
     if (!state.paused && hasProviderHook(providers, "beforeBlock")) {
@@ -1895,7 +1895,8 @@ function bindPiReflex(pi: PiExtensionAPI, options: PiReflexExtensionOptions): vo
         commandCwd: str(toolArgs?.cwd),
       });
       if (errorKnown) {
-        notifyOnSignal(providers, resultSignal, event, pCtx);
+        await notifyOnSignal(providers, resultSignal, event, pCtx);
+        if (!isCurrent()) return undefined;
         if (hasProviderHook(providers, "getClaim")) state.claim = collectClaim(providers, pCtx);
         if (!state.flowBindingError) flowRt.start("result", { tool: event.toolName, text });
         flowRt.result(call, text, event.isError === true);
@@ -1971,7 +1972,7 @@ function bindPiReflex(pi: PiExtensionAPI, options: PiReflexExtensionOptions): vo
           tool_calls: String(state.sessionToolCalls),
         },
       };
-      notifyOnSignal(providers, stopSignal, event, buildProviderCtx(ctx.cwd));
+      await notifyOnSignal(providers, stopSignal, event, buildProviderCtx(ctx.cwd));
       const resolution = await resolve(armed(ctx), stopSignal);
       if (!resolution) return undefined;
       logStop(state, stopText, signalMetadata(resolution));

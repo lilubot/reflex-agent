@@ -90,7 +90,15 @@ describe("host rulebook", () => {
    flowResultNormalization: "none",
   });
   const shippedArtifact = exportHosts(compileHosts(source));
-  expect(shippedArtifact.hosts.map((h) => h.host)).toEqual(["claude-code", "codex", "omp", "pi"]);
+  expect(shippedArtifact.hosts.map((h) => h.host)).toEqual([
+   "antigravity",
+   "claude-code",
+   "codex",
+   "hermes",
+   "omp",
+   "openclaw",
+   "pi",
+  ]);
 
   const customBook = compileHosts({
    schemaVersion: 1,

@@ -12,7 +12,7 @@ import { agentFields, autoApply, clusters, distilled, isTrusted, loadConfig, loa
 import type { Application, HostProvider, HostProviderContext, Project, Proposal, PauseSnapshot } from "../types.ts";
 import { collectClaim, hasProviderHook, PAUSE_TYPE, resetProviders, restoreProviders, SPENT_TYPE, WRITER_TYPE, type FlowRuntime } from "../runtime/index.ts";
 import { effectiveProfile, eligibleFlows, type SessionState } from "./state.ts";
-import { append, sessionReady, stamp, toolLine, toolNameKeyed } from "./deliver.ts";
+import { append, normalizeSpendKey, sessionReady, stamp, toolLine, toolNameKeyed } from "./deliver.ts";
 import { readForecast } from "../core/forecast.ts";
 import { OmpUsage } from "./usage.ts";
 
@@ -338,7 +338,7 @@ private restoreBranch(branch: SessionEntry[], preserveTurn: boolean, cwd = this.
   }
   if (entry.type !== "custom" || entry.customType !== SPENT_TYPE) continue;
   const data = (entry.data ?? {}) as { key?: unknown; hash?: unknown };
-  if (typeof data.key === "string") restored.add(data.key); // stable identity spend (#116)
+  if (typeof data.key === "string") restored.add(normalizeSpendKey(data.key)); // stable identity spend (#116)
   else if (typeof data.hash === "string") restored.add(data.hash); // legacy {hash}-only entries suppress by content
  if (typeof data.hash === "string") entryHashes.add(data.hash); // the hash leg seed for delivered tool guards
  }
@@ -422,6 +422,7 @@ private restoreBranch(branch: SessionEntry[], preserveTurn: boolean, cwd = this.
   this.state.pendingPrompt = undefined;
   this.state.satisfiedGuards.clear();
   this.state.spentTurn.clear();
+  this.state.refusedThisTurn.clear();
   this.state.stopInjectedThisTurn = false;
   this.state.turnTools = [];
   this.state.shells.clear();

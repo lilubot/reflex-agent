@@ -1194,4 +1194,306 @@ Avoid bad patch content.
     expect(replayJson.steps[2]?.signal.fields.outside).toBe("edit ../escape.ts");
     expect(replayJson.steps[2]?.fired.some((f) => f.id === "outside-guard" && f.do === "block")).toBe(true);
   });
+
+  describe("--trace replay of when: sub flows", () => {
+    const subFlow = [
+      "---",
+      "flow: 1",
+      "start: tool tool~^(cad_doc_create|cad_doc_load)$",
+      "when: sub, kind:cad",
+      "state: active",
+      "---",
+      "## facts",
+      "intake: done",
+      "plan: done",
+      "exported: done",
+      "",
+      "## intake_spec",
+      "when: intake=?",
+      "act: tool~^(cad_doc_|cad_route_request)",
+      "ok: => intake=done",
+      "Create the session.",
+      "",
+      "## plan_architecture",
+      "when: intake=done, plan=?",
+      "act: tool~^(cad_param_|cad_doc_inspect)",
+      "ok: => plan=done",
+      "Define parameters.",
+      "",
+      "## seal_and_export",
+      "when: plan=done, exported=?",
+      "act: tool~^cad_export_final$",
+      "ok: => exported=done",
+      "Export.",
+      "",
+      "## done",
+      "when: exported=done",
+      "terminal: done",
+      "Done.",
+      "",
+    ].join("\n");
+
+    const events = (sub: boolean) =>
+      [
+        { event: "tool", tool: "cad_doc_create", call: "c1", args: { doc_id: "a", name: "a" } },
+        { event: "result", tool: "cad_doc_create", call: "c1", text: "ok" },
+        { event: "tool", tool: "cad_export_final", call: "c2", args: { out_dir: "/tmp/x" } },
+        { event: "result", tool: "cad_export_final", call: "c2", text: "ok" },
+      ]
+        .map((e) => JSON.stringify(sub ? { ...e, sub: true } : e))
+        .join("\n") + "\n";
+
+    type Replay = {
+      summary: { flowBlocks: number };
+      steps: Array<{ flowBlock?: string }>;
+      flows?: Array<{ key: string; status: string; reason: string; detail?: string }>;
+    };
+
+    async function replay(rows: boolean, extra: string[]): Promise<Replay> {
+      const home = makeTempDir("reflex-home-");
+      const work = makeTempDir("reflex-work-");
+      writeFileSync(join(home, "cad-authoring.md"), subFlow, "utf8");
+      const traceFile = join(work, "t.jsonl");
+      writeFileSync(traceFile, events(rows), "utf8");
+      const res = await runInProc(
+        ["trace", "--trace", traceFile, "--dir", work, "--home", home, "--kind", "cad", "--json", ...extra],
+        { cwd: work, env: { REFLEX_HOME: home } },
+      );
+      expect(res.code).toBe(0);
+      return JSON.parse(res.stdout) as Replay;
+    }
+
+    test("blocks the out-of-step export when events carry sub: true", async () => {
+      const out = await replay(true, []);
+      expect(out.summary.flowBlocks).toBe(1);
+      expect(out.steps[2]?.flowBlock).toContain('is at step "plan_architecture", not "seal_and_export"');
+      expect(out.flows ?? []).toEqual([]);
+    });
+
+    test("blocks the out-of-step export under --sub without a transcript flag", async () => {
+      const out = await replay(false, ["--sub"]);
+      expect(out.summary.flowBlocks).toBe(1);
+      expect(out.steps[2]?.flowBlock).toContain('is at step "plan_architecture", not "seal_and_export"');
+    });
+
+    test("reports the flow as skipped for scope when no event is subagent-scoped", async () => {
+      const out = await replay(false, []);
+      expect(out.summary.flowBlocks).toBe(0);
+      expect(out.flows).toHaveLength(1);
+      expect(out.flows![0]).toMatchObject({ status: "skipped", reason: "scope" });
+      expect(out.flows![0]!.detail).toContain("scope: sub");
+    });
+
+    test("switches scope per event in a mixed transcript without --sub", async () => {
+      const home = makeTempDir("reflex-home-");
+      const work = makeTempDir("reflex-work-");
+      writeFileSync(join(home, "cad-authoring.md"), subFlow, "utf8");
+      const traceFile = join(work, "mixed-scope.jsonl");
+      writeFileSync(
+        traceFile,
+        [
+          { event: "tool", tool: "cad_doc_create", call: "c1", args: { doc_id: "a", name: "a" }, sub: true },
+          { event: "result", tool: "cad_doc_create", call: "c1", text: "ok", sub: true },
+          { event: "tool", tool: "cad_export_final", call: "c2", args: { out_dir: "/tmp/x" } },
+          { event: "tool", tool: "cad_export_final", call: "c3", args: { out_dir: "/tmp/x" }, sub: true },
+        ]
+          .map((e) => JSON.stringify(e))
+          .join("\n") + "\n",
+        "utf8",
+      );
+      const res = await runInProc(
+        ["trace", "--trace", traceFile, "--dir", work, "--home", home, "--kind", "cad", "--json"],
+        { cwd: work, env: { REFLEX_HOME: home } },
+      );
+      expect(res.code).toBe(0);
+      const out = JSON.parse(res.stdout) as Replay;
+      expect(out.summary.flowBlocks).toBe(1);
+      expect(out.steps[2]?.flowBlock).toBeUndefined();
+      expect(out.steps[3]?.flowBlock).toContain('is at step "plan_architecture", not "seal_and_export"');
+    });
+
+    test("shares effective subagent scope with when: sub rules under --sub and UserPromptSubmit sub: true", async () => {
+      const home = makeTempDir("reflex-home-");
+      const work = makeTempDir("reflex-work-");
+      writeFileSync(join(home, "cad-authoring.md"), subFlow, "utf8");
+      writeFileSync(
+        join(home, "sub-tool-rule.md"),
+        [
+          "---",
+          "on: tool",
+          "when: sub",
+          'match: cmd "deploy"',
+          "do: block",
+          "---",
+          "Subagents cannot deploy.",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      // 1. --sub applies sub="1" to unmarked rows so when: sub rules match
+      const unmarkedFile = join(work, "unmarked.jsonl");
+      writeFileSync(
+        unmarkedFile,
+        JSON.stringify({ event: "tool", tool: "bash", command: "deploy" }) + "\n",
+        "utf8",
+      );
+      const subFlagRes = await runInProc(
+        ["trace", "--trace", unmarkedFile, "--dir", work, "--home", home, "--kind", "cad", "--sub", "--json"],
+        { cwd: work, env: { REFLEX_HOME: home } },
+      );
+      expect(subFlagRes.code).toBe(0);
+      const subFlagJson = JSON.parse(subFlagRes.stdout) as {
+        steps: Array<{ signal: { fields: { sub?: string } }; fired: Array<{ id: string }> }>;
+        flows: Array<{ status: string; reason: string }>;
+      };
+      expect(subFlagJson.steps[0]?.signal.fields.sub).toBe("1");
+      expect(subFlagJson.steps[0]?.fired.some((d) => d.id === "sub-tool-rule")).toBe(true);
+      expect(subFlagJson.flows).toEqual([]);
+
+      // 2. UserPromptSubmit hook row with sub: true preserves sub="1" and enters subagent scope
+      const hookPromptFile = join(work, "hook-prompt.jsonl");
+      writeFileSync(
+        hookPromptFile,
+        JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "start-worker", sub: true }) + "\n",
+        "utf8",
+      );
+      const hookPromptRes = await runInProc(
+        ["trace", "--trace", hookPromptFile, "--dir", work, "--home", home, "--kind", "cad", "--json"],
+        { cwd: work, env: { REFLEX_HOME: home } },
+      );
+      expect(hookPromptRes.code).toBe(0);
+      const hookPromptJson = JSON.parse(hookPromptRes.stdout) as {
+        steps: Array<{ signal: { fields: { sub?: string } } }>;
+        flows: Array<{ status: string; reason: string }>;
+      };
+      expect(hookPromptJson.steps[0]?.signal.fields.sub).toBe("1");
+      expect(hookPromptJson.flows).toEqual([]);
+    });
+
+    test("isolates main-only activeFlows from subagent rows unless inherited via reflex-bind", async () => {
+      const home = makeTempDir("reflex-home-");
+      const work = makeTempDir("reflex-work-");
+      writeFileSync(
+        join(home, "main-flow.md"),
+        [
+          "---",
+          "flow: 1",
+          "start: prompt text~^release$",
+          "state: active",
+          "---",
+          "## facts",
+          "checked: yes",
+          "",
+          "## check_step",
+          "when: checked=?",
+          'act: cmd "pnpm test"',
+          "ok: => checked=yes",
+          "Run tests first.",
+          "",
+          "## done",
+          "when: checked=yes",
+          "terminal: done",
+          "Done.",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      writeFileSync(
+        join(home, "flow-gated-guard.md"),
+        [
+          "---",
+          "on: tool",
+          "when: flow:user/main-flow#check_step",
+          'match: cmd "git push"',
+          "do: block",
+          "---",
+          "Blocked while main-flow is at check_step.",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+
+      // 1. Main activates main-flow; subagent without bind does NOT match when: flow:user/main-flow
+      const isolatedTrace = join(work, "isolated.jsonl");
+      writeFileSync(
+        isolatedTrace,
+        [
+          { event: "prompt", text: "release" },
+          { event: "tool", tool: "bash", command: "git push", sub: true },
+          { event: "tool", tool: "bash", command: "git push" },
+        ]
+          .map((e) => JSON.stringify(e))
+          .join("\n") + "\n",
+        "utf8",
+      );
+      const isoRes = await runInProc(
+        ["trace", "--trace", isolatedTrace, "--dir", work, "--home", home, "--json"],
+        { cwd: work, env: { REFLEX_HOME: home } },
+      );
+      expect(isoRes.code).toBe(0);
+      const isoJson = JSON.parse(isoRes.stdout) as {
+        steps: Array<{ fired: Array<{ id: string }>; skipped: Array<{ id: string; reason: string }> }>;
+      };
+      expect(isoJson.steps[1]?.fired.some((d) => d.id === "flow-gated-guard")).toBe(false);
+      expect(isoJson.steps[1]?.skipped.some((d) => d.id === "flow-gated-guard" && d.reason === "when")).toBe(true);
+      expect(isoJson.steps[2]?.fired.some((d) => d.id === "flow-gated-guard")).toBe(true);
+
+      // 2. Subagent with reflex-bind: flow=user/main-flow DOES inherit and evaluate the flow
+      const boundTrace = join(work, "bound.jsonl");
+      writeFileSync(
+        boundTrace,
+        [
+          { event: "prompt", text: "reflex-bind: flow=user/main-flow\nComplete release task.", sub: true },
+          { event: "tool", tool: "bash", command: "git push", sub: true },
+        ]
+          .map((e) => JSON.stringify(e))
+          .join("\n") + "\n",
+        "utf8",
+      );
+      const boundRes = await runInProc(
+        ["trace", "--trace", boundTrace, "--dir", work, "--home", home, "--json"],
+        { cwd: work, env: { REFLEX_HOME: home } },
+      );
+      expect(boundRes.code).toBe(0);
+      const boundJson = JSON.parse(boundRes.stdout) as {
+        steps: Array<{ fired: Array<{ id: string }> }>;
+        flows: Array<{ key: string; status: string }>;
+      };
+      expect(boundJson.steps[1]?.fired.some((d) => d.id === "flow-gated-guard")).toBe(true);
+      expect(boundJson.flows).toEqual([]);
+    });
+
+    test("main-session assistant turn boundary does not release subagent in-flight producer state", async () => {
+      const home = makeTempDir("reflex-home-");
+      const work = makeTempDir("reflex-work-");
+      writeFileSync(join(home, "cad-authoring.md"), subFlow, "utf8");
+      const traceFile = join(work, "turn-boundary.jsonl");
+      writeFileSync(
+        traceFile,
+        [
+          // Subagent starts flow and has an in-flight producer c-sub1 (no result yet)
+          { event: "tool", tool: "cad_doc_create", call: "c-sub1", args: { doc_id: "a", name: "a" }, sub: true },
+          // Main session runs a tool, gets its tool_result, then starts a new assistant message (main turn boundary)
+          { type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "m-t1", name: "Bash", input: { command: "echo hi" } }] } },
+          { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "m-t1", content: "hi" }] } },
+          { type: "assistant", message: { id: "m2", content: [{ type: "text", text: "Main turn done." }] } },
+          // Subagent producer c-sub1 now resolves; if subRt.turn() had been called, c-sub1 binding would have been cleared
+          { event: "result", tool: "cad_doc_create", call: "c-sub1", text: "ok", sub: true },
+          // Now subagent should be at plan_architecture (intake=done), so early cad_export_final must block at plan_architecture
+          { event: "tool", tool: "cad_export_final", call: "c-sub2", args: { out_dir: "/tmp/x" }, sub: true },
+        ]
+          .map((e) => JSON.stringify(e))
+          .join("\n") + "\n",
+        "utf8",
+      );
+      const res = await runInProc(
+        ["trace", "--trace", traceFile, "--dir", work, "--home", home, "--kind", "cad", "--json"],
+        { cwd: work, env: { REFLEX_HOME: home } },
+      );
+      expect(res.code).toBe(0);
+      const out = JSON.parse(res.stdout) as Replay;
+      const lastStep = out.steps.at(-1);
+      expect(lastStep?.flowBlock).toContain('is at step "plan_architecture", not "seal_and_export"');
+    });
+  });
 });
