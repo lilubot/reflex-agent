@@ -52,12 +52,13 @@ await Promise.all([
   }),
 ]);
 
-// 3. 4-way split Node ESM pass (reflex-cli.js, reflex-report.js, reflex-cc.js, reflex-hook.js + shared chunk-*.js)
+// 3. 5-way split Node ESM pass (reflex-cli.js, reflex-report.js, reflex-cc.js, reflex-hook.js, reflex-openclaw.js + shared chunk-*.js)
 const SPLIT_TARGETS: Record<string, string> = {
   "src/cli/main.ts": "reflex-cli.js",
   "src/loop/report.ts": "reflex-report.js",
   "src/claude-code/main.ts": "reflex-cc.js",
-  "src/codex/index.ts": "reflex-hook.js",
+  "src/hooks/cli.ts": "reflex-hook.js",
+  "src/openclaw/index.ts": "reflex-openclaw.js",
 };
 const splitRes = await Bun.build({
   entrypoints: Object.keys(SPLIT_TARGETS).map((p) => join(root, p)),

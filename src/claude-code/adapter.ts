@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { readBounded } from "../core/load.ts";
-import { HOOK_EVENTS, installedClaudeScript, reflexHome, type HookEvent } from "../hooks/constants.ts";
+import { HOOK_EVENTS, installedClaudeScript, reflexHome, SUBAGENT_HOOK_EVENTS, type HookEvent } from "../hooks/constants.ts";
 import {
  JUDGE_TYPE,
  runHookEngine,
@@ -75,7 +75,7 @@ export const claudeCodeDialect: HookDialect = {
  journalPrefix: "dev.reflex.cc",
  journalDaysConfigKey: "claudeCodeJournalDays",
  commandName: "reflex-cc",
- events: HOOK_EVENTS,
+ events: [...HOOK_EVENTS, ...SUBAGENT_HOOK_EVENTS],
  supportsPostToolBatch: true,
  supportsToolAsk: true,
 

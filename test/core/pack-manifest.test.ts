@@ -369,14 +369,14 @@ describe("loadReflexes pack.json integration & isolation", () => {
     expect(loaded.errors.some((e) => e.message.includes("pack pack-unver depends on invalid pack pack-corrupt"))).toBe(true);
   });
 
-  test("all 13 shipped packs pass loadReflexes and NFA ambiguity checks without exemptions", () => {
+  test("all 12 shipped packs pass loadReflexes and NFA ambiguity checks without exemptions", () => {
     const { root, home } = makeSandbox("shipped-nfa");
     cpSync(PACKS_DIR, join(home, "packs"), { recursive: true });
     writeFileSync(join(root, "package.json"), "{}");
     writeFileSync(join(root, "pyproject.toml"), "");
     const loaded = loadReflexes({ root, home, project: { key: projectKey(root), root }, isTrusted: () => false });
     expect(loaded.errors).toEqual([]);
-    expect(loaded.packManifests?.size).toBe(13);
+    expect(loaded.packManifests?.size).toBe(12);
 
     const checkMatcher = (m: unknown, ctx: string) => {
       if (!m || typeof m !== "object") return;

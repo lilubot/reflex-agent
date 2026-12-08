@@ -19,4 +19,4 @@ Reflex separates declarative rule files from the TypeScript runtime (`src/`):
 
 ## Reporting a Vulnerability
 
-Do not open public issues with exploit details or sensitive logs. Report security issues privately via GitHub Security Advisories at `https://github.com/lilubot/reflex-agent/security/advisories/new`. Include the Reflex version (`reflex --version`), host adapter (`claude-code`, `codex`, `pi`, or `omp`), minimal reproduction steps, and expected vs. observed behavior.
+Do not open public issues with exploit details or sensitive logs. Report security issues privately via GitHub Security Advisories at `https://github.com/lilubot/reflex-agent/security/advisories/new`. Include the Reflex version (`reflex --version`), host adapter (`claude-code`, `codex`, `pi`, `omp`, `antigravity`, `hermes`, or `openclaw`), minimal reproduction steps, and expected vs. observed behavior.

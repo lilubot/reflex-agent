@@ -651,4 +651,99 @@ describe("Claude Code settings.json safe merger/unmerger", () => {
   expect(lstatSync(settingsFile).isSymbolicLink()).toBe(true);
   expect(readFileSync(realTarget, "utf8")).toBe(targetPayload);
  });
+
+ test("real-HOME isolation: claudeConfigDir, claudeSettingsPath, and install/uninstall honor env.HOME and never leak to os.homedir()", () => {
+  const realHome = resolve(homedir());
+  const realClaudeSettings = join(realHome, ".claude", "settings.json");
+  const snapshotBefore = existsSync(realClaudeSettings) ? readFileSync(realClaudeSettings) : null;
+
+  const fakeHome = tempDir("fake-home");
+  const expectedDir = join(resolve(fakeHome), ".claude");
+  const expectedSettings = join(expectedDir, "settings.json");
+  const expectedScript = join(resolve(fakeHome), ".reflex", "runtime", "reflex-cc.js");
+  expect(expectedDir).not.toBe(join(realHome, ".claude"));
+
+  // Explicit env argument honors HOME (and blank CLAUDE_CONFIG_DIR falls back to env.HOME, not os.homedir())
+  const isoEnv: NodeJS.ProcessEnv = { HOME: fakeHome, USERPROFILE: fakeHome };
+  expect(claudeConfigDir(isoEnv)).toBe(expectedDir);
+  expect(claudeConfigDir({ CLAUDE_CONFIG_DIR: "   ", ...isoEnv })).toBe(expectedDir);
+  expect(claudeSettingsPath(undefined, isoEnv)).toBe(expectedSettings);
+
+  const expectedScriptJson = JSON.stringify(expectedScript).slice(1, -1);
+
+  // Explicit opts.env installs & uninstalls strictly inside fakeHome
+  const dryEnv = installClaudeSettings({ env: isoEnv, dryRun: true });
+  expect(dryEnv.ok).toBe(true);
+  expect(dryEnv.path).toBe(expectedSettings);
+  expect(dryEnv.diff).toContain(expectedScriptJson);
+  expect(existsSync(expectedSettings)).toBe(false);
+
+  const insEnv = installClaudeSettings({ env: isoEnv });
+  expect(insEnv.ok).toBe(true);
+  expect(insEnv.changed).toBe(true);
+  expect(insEnv.path).toBe(expectedSettings);
+  expect(existsSync(expectedSettings)).toBe(true);
+  expect(readFileSync(expectedSettings, "utf8")).toContain(expectedScriptJson);
+
+  const uninsEnv = uninstallClaudeSettings({ env: isoEnv });
+  expect(uninsEnv.ok).toBe(true);
+  expect(uninsEnv.changed).toBe(true);
+  expect(uninsEnv.path).toBe(expectedSettings);
+
+  // Mutated process.env.HOME under Bun on Linux (where os.homedir() ignores HOME) must still never leak
+  const procFakeHome = tempDir("proc-fake-home");
+  const procExpectedDir = join(resolve(procFakeHome), ".claude");
+  const procExpectedSettings = join(procExpectedDir, "settings.json");
+  const prev = {
+   HOME: process.env.HOME,
+   USERPROFILE: process.env.USERPROFILE,
+   CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
+   REFLEX_HOME: process.env.REFLEX_HOME,
+  };
+  try {
+   process.env.HOME = procFakeHome;
+   process.env.USERPROFILE = procFakeHome;
+   delete process.env.CLAUDE_CONFIG_DIR;
+   delete process.env.REFLEX_HOME;
+
+   expect(claudeConfigDir()).toBe(procExpectedDir);
+   expect(claudeSettingsPath()).toBe(procExpectedSettings);
+
+   const procIns = installClaudeSettings({ dryRun: true });
+   expect(procIns.ok).toBe(true);
+   expect(procIns.path).toBe(procExpectedSettings);
+   expect(procIns.path.startsWith(resolve(procFakeHome))).toBe(true);
+   expect(procIns.diff).toContain(
+    JSON.stringify(join(resolve(procFakeHome), ".reflex", "runtime", "reflex-cc.js")).slice(1, -1),
+   );
+  } finally {
+   for (const [k, v] of Object.entries(prev)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+   }
+  }
+
+  // Real ~/.claude/settings.json must be byte-for-byte untouched
+  const snapshotAfter = existsSync(realClaudeSettings) ? readFileSync(realClaudeSettings) : null;
+  expect(snapshotAfter).toEqual(snapshotBefore);
+ });
+
+ test("portable --home and --kind flags are emitted by buildReflexHooks and recognized on uninstall", () => {
+  const dir = tempDir("portable-flags");
+  const settingsFile = join(dir, "settings.json");
+  const hooks = buildReflexHooks(".reflex-home/runtime/reflex-cc.js", {
+   homeFlag: ".reflex-home",
+   kindFlag: "coordinator",
+  });
+  const cmd = hooks.PreToolUse![0]!.hooks[0]!.command;
+  expect(cmd).toBe("node '.reflex-home/runtime/reflex-cc.js' --home '.reflex-home' --kind 'coordinator' hook PreToolUse");
+  expect(isReflexHookCommand(cmd)).toBe(true);
+  expect(isReflexHookCommand("node .reflex-home/runtime/reflex-cc.js --home=.reflex-home --kind=reviewer hook Stop")).toBe(true);
+
+  writeFileSync(settingsFile, `${JSON.stringify({ hooks }, null, 2)}\n`, "utf8");
+  const removed = uninstallClaudeSettings({ settingsPath: settingsFile });
+  expect(removed.ok).toBe(true);
+  expect(removed.changed).toBe(true);
+  expect(JSON.parse(readFileSync(settingsFile, "utf8"))).toEqual({});
+ });
 });

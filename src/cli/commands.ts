@@ -55,12 +55,13 @@ import { canonicalEvidence } from "../loop/evidence-schema.ts";
 import { reviewHarness } from "../loop/harness.ts";
 import { checkRow, parseLogFilename } from "../loop/log.ts";
 import { usageComparison } from "../loop/outcome.ts";
-import type { ApplyOutcome, Config, Flow, LogRow, PackManifest, Proposal, ReflexScope } from "../types.ts";
+import { HOST_REGISTRY, hookHosts, implementedHosts } from "../hosts/registry.ts";
+import { KNOWN_HOSTS, type ApplyOutcome, type Config, type Flow, type KnownHostName, type LogRow, type PackManifest, type Proposal, type ReflexScope } from "../types.ts";
+import { registerDoctorCommand } from "./doctor.ts";
 import { loadProjectContext, resolveOsHome, resolveProject, resolveReflexHome } from "./project.ts";
 import { CliError, emitJson, type CliErrorDetail, type CliIO, type CliRegistry } from "./registry.ts";
 
-const HOOK_HOSTS = ["claude-code", "codex"] as const;
-const ALL_HOSTS = ["omp", "pi", "claude-code", "codex"] as const;
+const ALL_HOSTS = KNOWN_HOSTS;
 const SKIP_DOC_FILES = new Set(["skill.md", "readme.md"]);
 
 function assertValidTrustFile(home: string): void {
@@ -162,13 +163,14 @@ function summarizeJournalFlows(entries: ReturnType<typeof readJournal>, flows: F
 
 function collectHookSessions(
   home: string,
-  host: "claude-code" | "codex",
+  host: KnownHostName,
+  stateDir: string,
+  journalPrefix: string,
   projectRoot: string,
   flows: Flow[],
 ): { session: string; host: string; lines: string[] }[] {
-  const prefix = host === "claude-code" ? "dev.reflex.cc" : "dev.reflex.codex";
-  const types = journalTypes(prefix);
-  const sessions = sessionsDir(home, host);
+  const types = journalTypes(journalPrefix);
+  const sessions = sessionsDir(home, stateDir);
   if (!existsSync(sessions)) return [];
 
   const out: { session: string; host: string; lines: string[] }[] = [];
@@ -211,8 +213,11 @@ function registerStatus(registry: CliRegistry): void {
       const untrustedProfiles = loaded.untrustedProfiles?.length ?? 0;
       const untrustedTotal = untrustedRules + untrustedFlows + untrustedProfiles;
 
-      const ccPaused = existsSync(pausedFlag(home, "claude-code"));
-      const codexPaused = existsSync(pausedFlag(home, "codex"));
+      const pauseDescs = hookHosts();
+      const pausedByHost = new Map<KnownHostName, boolean>();
+      for (const desc of pauseDescs) {
+        pausedByHost.set(desc.id, existsSync(pausedFlag(home, desc.stateDir ?? desc.id)));
+      }
       const envPause = envPaused(io.env.REFLEX_PAUSED);
       const judgeDiagnostic = judgeDiagnosticFor(config);
 
@@ -227,9 +232,11 @@ function registerStatus(registry: CliRegistry): void {
         root: project.root,
       });
       const evidenceSummary = summarize(evidence);
-      const ccSessions = collectHookSessions(home, "claude-code", project.root, loaded.flows);
-      const codexSessions = collectHookSessions(home, "codex", project.root, loaded.flows);
-      const sessions = [...ccSessions, ...codexSessions];
+      const sessions = implementedHosts().flatMap((id) => {
+        const desc = HOST_REGISTRY[id];
+        if (!desc?.stateDir || !desc.journalPrefix) return [];
+        return collectHookSessions(home, id, desc.stateDir, desc.journalPrefix, project.root, loaded.flows);
+      });
 
       const packs = loaded.packFiles
         ? [...loaded.packFiles.entries()]
@@ -242,14 +249,25 @@ function registerStatus(registry: CliRegistry): void {
         : undefined;
 
       if (args.json) {
+        const pausedJson: Record<string, boolean> = {
+          claudeCode: (pausedByHost.get("claude-code") ?? false) || envPause,
+          codex: (pausedByHost.get("codex") ?? false) || envPause,
+        };
+        for (const desc of pauseDescs) {
+          const isPaused = (pausedByHost.get(desc.id) ?? false) || envPause;
+          if (desc.pausedKey && desc.pausedKey !== "claudeCode" && desc.pausedKey !== "codex") {
+            pausedJson[desc.pausedKey] = isPaused;
+          }
+          if (desc.id !== "claude-code" && desc.id !== "codex") {
+            pausedJson[desc.id] = isPaused;
+          }
+        }
+        pausedJson.env = envPause;
+
         emitJson(io, {
           home,
           project,
-          paused: {
-            claudeCode: ccPaused || envPause,
-            codex: codexPaused || envPause,
-            env: envPause,
-          },
+          paused: pausedJson,
           counts: {
             loaded: loaded.reflexes.length,
             active,
@@ -278,14 +296,14 @@ function registerStatus(registry: CliRegistry): void {
         return 0;
       }
 
-      const pauseNote = ccPaused && codexPaused
-        ? " (paused)"
-        : envPause
-          ? " (paused by REFLEX_PAUSED)"
-          : ccPaused
-            ? " (claude-code paused)"
-            : codexPaused
-              ? " (codex paused)"
+      const pausedNames = pauseDescs.filter((d) => pausedByHost.get(d.id)).map((d) => d.id);
+      const pauseNote =
+        pausedNames.length === pauseDescs.length && pauseDescs.length > 0
+          ? " (paused)"
+          : envPause
+            ? " (paused by REFLEX_PAUSED)"
+            : pausedNames.length > 0
+              ? ` (${pausedNames.join(", ")} paused)`
               : "";
       const lines: string[] = [
         `reflex project ${project.key} (${project.root})${pauseNote}`,
@@ -379,11 +397,14 @@ function registerTrust(registry: CliRegistry): void {
 }
 
 function registerPauseResume(registry: CliRegistry): void {
+  const pauseDescs = hookHosts();
+  const hookHostIds = pauseDescs.map((d) => d.id);
+  const hostChoices = ["all", "auto", ...hookHostIds] as const;
   const hostOpt = {
     name: "host",
     type: "string" as const,
     valueName: "<target>",
-    choices: ["all", "auto", "claude-code", "codex"] as const,
+    choices: hostChoices,
     description: "Host pause flags to toggle (default: all).",
   };
   const commonOpts = [
@@ -394,20 +415,25 @@ function registerPauseResume(registry: CliRegistry): void {
 
   registry.register({
     name: "pause",
-    summary: "Pause Reflex actions across Claude Code and Codex sessions (logging continues)",
-    usage: "reflex pause [--host all|claude-code|codex] [--dry-run] [--yes] [--json]",
+    summary: "Pause Reflex actions across hook-based host sessions (logging continues)",
+    usage: `reflex pause [--host all|auto|${hookHostIds.join("|")}] [--dry-run] [--yes] [--json]`,
     options: commonOpts,
     examples: ["reflex pause --json", "reflex pause --host codex --yes"],
     run(args, io) {
       const home = resolveReflexHome(io.env);
       const dryRun = args.getBoolean("dry-run");
       const target = args.getString("host") ?? "all";
-      const hosts = target === "all" || target === "auto" ? [...HOOK_HOSTS] : [target as "claude-code" | "codex"];
+      const selected =
+        target === "all" || target === "auto"
+          ? pauseDescs
+          : pauseDescs.filter((d) => d.id === target);
+      const hosts = selected.map((d) => d.id);
 
       if (!dryRun) {
-        for (const host of hosts) {
-          const flag = pausedFlag(home, host);
-          const epoch = judgeEpoch(home, host);
+        for (const desc of selected) {
+          const stateDir = desc.stateDir ?? desc.id;
+          const flag = pausedFlag(home, stateDir);
+          const epoch = judgeEpoch(home, stateDir);
           mkdirSync(dirname(flag), { recursive: true });
           writeFileSync(flag, "");
           mkdirSync(dirname(epoch), { recursive: true });
@@ -433,20 +459,25 @@ function registerPauseResume(registry: CliRegistry): void {
 
   registry.register({
     name: "resume",
-    summary: "Resume Reflex actions across Claude Code and Codex sessions",
-    usage: "reflex resume [--host all|claude-code|codex] [--dry-run] [--yes] [--json]",
+    summary: "Resume Reflex actions across hook-based host sessions",
+    usage: `reflex resume [--host all|auto|${hookHostIds.join("|")}] [--dry-run] [--yes] [--json]`,
     options: commonOpts,
     examples: ["reflex resume --json", "reflex resume --host claude-code --yes"],
     run(args, io) {
       const home = resolveReflexHome(io.env);
       const dryRun = args.getBoolean("dry-run");
       const target = args.getString("host") ?? "all";
-      const hosts = target === "all" || target === "auto" ? [...HOOK_HOSTS] : [target as "claude-code" | "codex"];
+      const selected =
+        target === "all" || target === "auto"
+          ? pauseDescs
+          : pauseDescs.filter((d) => d.id === target);
+      const hosts = selected.map((d) => d.id);
 
       if (!dryRun) {
-        for (const host of hosts) {
-          rmSync(pausedFlag(home, host), { force: true });
-          const epoch = judgeEpoch(home, host);
+        for (const desc of selected) {
+          const stateDir = desc.stateDir ?? desc.id;
+          rmSync(pausedFlag(home, stateDir), { force: true });
+          const epoch = judgeEpoch(home, stateDir);
           mkdirSync(dirname(epoch), { recursive: true });
           writeFileSync(epoch, randomUUID());
         }
@@ -581,7 +612,7 @@ function registerCheck(registry: CliRegistry): void {
           errors.push({ code: "READ_ERROR", file: filePath, message: read.err ?? "Failed to read profiles.json" });
           return;
         }
-        const parsed = parseProfiles(read.content.toString("utf8"), filePath, osHome);
+        const parsed = parseProfiles(read.content.toString("utf8"), filePath, osHome, undefined, io.cwd);
         if ("message" in parsed) {
           errors.push({ code: "PROFILE_PARSE_ERROR", file: parsed.path, message: parsed.message });
         }
@@ -1674,6 +1705,7 @@ function registerExport(registry: CliRegistry): void {
 
 export function registerCoreCommands(registry: CliRegistry): void {
   registerStatus(registry);
+  registerDoctorCommand(registry);
   registerTrust(registry);
   registerPauseResume(registry);
   registerCheck(registry);

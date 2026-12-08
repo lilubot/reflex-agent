@@ -1,7 +1,7 @@
 import { homedir, userInfo } from "node:os";
 import { basename, isAbsolute } from "node:path";
 import { MATCH_FIELDS } from "../types.ts";
-import type { AtomMatcher, FlowMatcher, ForecastGate, Matcher, RegexMatcher, Reflex, ReflexAction, ReflexError, ReflexEvent, ReflexScope, ReflexState, WhenClause } from "../types.ts";
+import type { AtomMatcher, FlowMatcher, ForecastGate, LinesMatcher, Matcher, RegexMatcher, Reflex, ReflexAction, ReflexError, ReflexEvent, ReflexScope, ReflexState, WhenClause } from "../types.ts";
 import { parseCmdMatcher } from "./cmd-match.ts";
 import { compileGlob } from "./glob.ts";
 import { parseStrictJSON } from "./json.ts";
@@ -485,6 +485,34 @@ function invalidRegex(source: string): boolean {
  return hasCatastrophicAmbiguity(source) || violatesPinnedDialect(source);
 }
 
+/** Loose detector: any `count>=` / `repeat>=` head is a line matcher, so a malformed one is a load error, never a bare regex. */
+const LINES_START = /^(?:count|repeat)>=/;
+const LINES_HEAD = /^(count|repeat)>=(\d*):/;
+const LINES_FIELDS: readonly string[] = ["session_tools", "tools"];
+
+/** `count>=<N>:<field>~<regex>` / `repeat>=<N>:<field>~<regex>`; N in 2..1000, per-line regex through the same gates as `field~regex`. */
+function parseLinesMatcher(raw: string): LinesMatcher | string {
+ const head = LINES_HEAD.exec(raw);
+ if (!head) return `invalid line matcher "${raw.slice(0, 40)}" (expected count>=<N>:<field>~<regex> or repeat>=<N>:<field>~<regex>)`;
+ const min = head[2] === "" ? NaN : Number(head[2]);
+ if (!(min >= 2 && min <= 1000)) return `line matcher threshold must be an integer in range 2..1000, got "${head[2]}"`;
+ const rest = raw.slice(head[0].length);
+ const tilde = rest.indexOf("~");
+ if (tilde < 0) return `invalid line matcher "${raw.slice(0, 40)}" (missing <field>~<regex>)`;
+ const field = rest.slice(0, tilde);
+ if (field !== "session_tools" && field !== "tools") return `line matcher field must be one of ${LINES_FIELDS.join(", ")}, got "${field}"`;
+ const source = rest.slice(tilde + 1);
+ if (!source) return "match has no regex (an empty pattern would match everything)";
+ if (source.length > MAX_REGEX) return `match regex is ${source.length} chars, cap ${MAX_REGEX}`;
+ if (invalidRegex(source)) return `invalid match regex /${source}/`;
+ return { kind: "lines", mode: head[1] === "count" ? "count" : "repeat", min, field, regex: new RegExp(source, "i"), source };
+}
+
+/** Line matchers read the multi-line stop fields only; any event whose field set lacks the field rejects at load. */
+function linesFieldProblem(m: LinesMatcher, fields: readonly string[]): string | undefined {
+ return fields.includes(m.field) ? undefined : `line matcher field "${m.field}" is not one of ${fields.join(", ")} for this event (stop only)`;
+}
+
 /** Parse one `field~regex`, bare `<regex>`, `cmd "..."`, `path_glob:...`, `args.<dotpath>~...`, or `llm:"..."` matcher. */
 export function parseMatcher(raw: string): Matcher | string {
  if (raw.startsWith("llm:")) {
@@ -503,6 +531,7 @@ export function parseMatcher(raw: string): Matcher | string {
  if (raw.startsWith("path_glob:")) {
   return compileGlob(raw.slice("path_glob:".length));
  }
+ if (LINES_START.test(raw)) return parseLinesMatcher(raw);
  if (raw.startsWith("args.")) {
   const tilde = raw.indexOf("~");
   if (tilde < 0) return `invalid args matcher "${raw}" (missing ~<regex>)`;
@@ -537,7 +566,7 @@ const QUANTIFIER_BRACE = /^\{\d+,\d*\}/;
 function isExplicitConditionStart(raw: string): boolean {
  const s = raw.trimStart();
  return CONDITION_PREFIX.test(s) || s === "cmd" || s.startsWith("cmd ") || s.startsWith('cmd"') ||
-  s.startsWith("path_glob:") || s.startsWith("args.");
+  s.startsWith("path_glob:") || s.startsWith("args.") || LINES_START.test(s);
 }
 
 /** Splits `raw` on top-level `sep` (`","` or `"|"`) outside `\x` escapes, `[...]` classes, `(...)` groups, `"..."` quotes, and `{m,n}`/`{m,}` quantifiers. */
@@ -640,7 +669,10 @@ function parseAtomOrAnd(raw: string, fields: readonly string[], allowToolV11: bo
    const m = parseMatcher(cond);
    if (typeof m === "string") return m;
    if (m.kind === "llm") return llmMsg;
-   if (m.kind === "regex") {
+   if (m.kind === "lines") {
+    const problem = linesFieldProblem(m, fields);
+    if (problem) return problem;
+   } else if (m.kind === "regex") {
     if (m.field === undefined) return "match conditions need a field~ prefix";
     if (!fields.includes(m.field)) return `field "${m.field}" is not one of ${fields.join(", ")}`;
     if (seen.has(m.field)) return `match repeats field "${m.field}"`;
@@ -662,7 +694,10 @@ function parseAtomOrAnd(raw: string, fields: readonly string[], allowToolV11: bo
  if (typeof m === "string") return m;
  if (m.kind === "llm") return llmMsg;
  if (m.kind === "and" || m.kind === "or") return "nested compound matcher is not allowed";
- if (m.kind === "regex") {
+ if (m.kind === "lines") {
+  const problem = linesFieldProblem(m, fields);
+  if (problem) return problem;
+ } else if (m.kind === "regex") {
   if (checkSingleField && m.field !== undefined && !fields.includes(m.field)) return `field "${m.field}" is not one of ${fields.join(", ")}`;
  } else if (!allowToolV11) {
   return `${m.kind === "cmd" ? "cmd" : m.kind === "glob" ? "path_glob" : "args"} matcher applies only to tool events`;
@@ -852,7 +887,7 @@ export function parseReflex(content: string, path: string, scope: ReflexScope): 
     match = parsed;
    } else if (isMultiMatcher(value) || splitPipeMatcher(value) !== undefined ||
     value === "cmd" || value.startsWith("cmd ") || value.startsWith('cmd"') ||
-    value.startsWith("path_glob:") || value.startsWith("args.") || CONDITION_PREFIX.test(value)) {
+    value.startsWith("path_glob:") || value.startsWith("args.") || LINES_START.test(value) || CONDITION_PREFIX.test(value)) {
     matchRaw = value;
    } else {
     const parsed = parseMatcher(value);
@@ -999,6 +1034,7 @@ function matcherSources(m: Matcher | undefined): string[] {
  switch (m.kind) {
   case "regex":
   case "args":
+  case "lines":
    return [m.source];
   case "cmd":
   case "glob":

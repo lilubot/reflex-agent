@@ -252,9 +252,9 @@ describe("Draft 2020-12 JSON schemas", () => {
     expect(validateSchema(evidenceSchema, ev, evidenceSchema)).toBe(true);
   });
 
-  test("pack.schema.json validates all 13 built-in packs/*/pack.json manifests", () => {
+  test("pack.schema.json validates all 12 built-in packs/*/pack.json manifests", () => {
     const packDirs = readdirSync(PACKS_DIR).sort();
-    expect(packDirs.length).toBe(13);
+    expect(packDirs.length).toBe(12);
     for (const dir of packDirs) {
       const raw = readFileSync(join(PACKS_DIR, dir, "pack.json"), "utf8");
       const parsed = parseStrictJSON(raw);

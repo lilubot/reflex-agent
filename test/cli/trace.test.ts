@@ -1194,4 +1194,94 @@ Avoid bad patch content.
     expect(replayJson.steps[2]?.signal.fields.outside).toBe("edit ../escape.ts");
     expect(replayJson.steps[2]?.fired.some((f) => f.id === "outside-guard" && f.do === "block")).toBe(true);
   });
+
+  describe("--trace replay of when: sub flows", () => {
+    const subFlow = [
+      "---",
+      "flow: 1",
+      "start: tool tool~^(cad_doc_create|cad_doc_load)$",
+      "when: sub, kind:cad",
+      "state: active",
+      "---",
+      "## facts",
+      "intake: done",
+      "plan: done",
+      "exported: done",
+      "",
+      "## intake_spec",
+      "when: intake=?",
+      "act: tool~^(cad_doc_|cad_route_request)",
+      "ok: => intake=done",
+      "Create the session.",
+      "",
+      "## plan_architecture",
+      "when: intake=done, plan=?",
+      "act: tool~^(cad_param_|cad_doc_inspect)",
+      "ok: => plan=done",
+      "Define parameters.",
+      "",
+      "## seal_and_export",
+      "when: plan=done, exported=?",
+      "act: tool~^cad_export_final$",
+      "ok: => exported=done",
+      "Export.",
+      "",
+      "## done",
+      "when: exported=done",
+      "terminal: done",
+      "Done.",
+      "",
+    ].join("\n");
+
+    const events = (sub: boolean) =>
+      [
+        { event: "tool", tool: "cad_doc_create", call: "c1", args: { doc_id: "a", name: "a" } },
+        { event: "result", tool: "cad_doc_create", call: "c1", text: "ok" },
+        { event: "tool", tool: "cad_export_final", call: "c2", args: { out_dir: "/tmp/x" } },
+        { event: "result", tool: "cad_export_final", call: "c2", text: "ok" },
+      ]
+        .map((e) => JSON.stringify(sub ? { ...e, sub: true } : e))
+        .join("\n") + "\n";
+
+    type Replay = {
+      summary: { flowBlocks: number };
+      steps: Array<{ flowBlock?: string }>;
+      flows?: Array<{ key: string; status: string; reason: string; detail?: string }>;
+    };
+
+    async function replay(rows: boolean, extra: string[]): Promise<Replay> {
+      const home = makeTempDir("reflex-home-");
+      const work = makeTempDir("reflex-work-");
+      writeFileSync(join(home, "cad-authoring.md"), subFlow, "utf8");
+      const traceFile = join(work, "t.jsonl");
+      writeFileSync(traceFile, events(rows), "utf8");
+      const res = await runInProc(
+        ["trace", "--trace", traceFile, "--dir", work, "--home", home, "--kind", "cad", "--json", ...extra],
+        { cwd: work, env: { REFLEX_HOME: home } },
+      );
+      expect(res.code).toBe(0);
+      return JSON.parse(res.stdout) as Replay;
+    }
+
+    test("blocks the out-of-step export when events carry sub: true", async () => {
+      const out = await replay(true, []);
+      expect(out.summary.flowBlocks).toBe(1);
+      expect(out.steps[2]?.flowBlock).toContain('is at step "plan_architecture", not "seal_and_export"');
+      expect(out.flows ?? []).toEqual([]);
+    });
+
+    test("blocks the out-of-step export under --sub without a transcript flag", async () => {
+      const out = await replay(false, ["--sub"]);
+      expect(out.summary.flowBlocks).toBe(1);
+      expect(out.steps[2]?.flowBlock).toContain('is at step "plan_architecture", not "seal_and_export"');
+    });
+
+    test("reports the flow as skipped for scope when no event is subagent-scoped", async () => {
+      const out = await replay(false, []);
+      expect(out.summary.flowBlocks).toBe(0);
+      expect(out.flows).toHaveLength(1);
+      expect(out.flows![0]).toMatchObject({ status: "skipped", reason: "scope" });
+      expect(out.flows![0]!.detail).toContain("scope: sub");
+    });
+  });
 });

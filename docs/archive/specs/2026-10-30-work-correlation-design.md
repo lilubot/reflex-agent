@@ -162,7 +162,7 @@ being removed that no longer applies.
 2. Done: harvest backfill takes `--work-pattern <source>` (harvest has no home config to
    read) and stamps historical rows like a live writer; the summary line reports how many
    sessions bound.
-3. Orchestrator: bump `reflex/pin.json` past the change and set `workPattern` in the seat
+3. Integrator: update the runtime pin past the change and set `workPattern` in the host
    launcher's rendered `config.json` and in each host's `<home>/config.json`.
 4. Separate, later change: a read-only join from bound rows to ledger task outcomes, as
    an extra outcome source in `/reflex report`. It is out of scope here and needs its

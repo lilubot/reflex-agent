@@ -6,12 +6,12 @@ Status 2026-11-12: scaffold and implementation ordering, based on Reflex `main` 
 
 Make Reflex the layer that enforces, predicts and learns agent runtime behaviour across all tasks, aligned with the [Harness Playbook](https://stencil.so/blog/harness-playbook). Keep one TypeScript runtime on OMP and Claude Code; host differences are explicit capabilities, not a second policy engine.
 
-## Owner rulings
+## Design decisions
 
-Authority for these amendments: **owner ruling 2026-11-12**, recorded in the program context.
+Scope of these amendments (2026-11-12), recorded in the program context:
 
 - **Directors approved:** lift the F2 sub-flow exclusion for the Director contract only. Build conformance-first, ship shadow-first, and keep `dev.reflex.flow` snapshot changes additive.
-- **Fleet-pooled evidence approved:** registry R2-shaped counts-only export, never raw text, plus an orchestrator hub merge endpoint. This is not approval for the whole registry design.
+- **Multi-host pooled evidence approved:** registry R2-shaped counts-only export, never raw text, plus an optional central aggregator merge endpoint. This is not approval for the whole registry design.
 - **`match: llm:` gets both judges:** an offline judge for scripts and replay, and an opt-in runtime judge against a local model endpoint only, bounded by timeout and fail-open. This narrowly amends “the runtime never calls a model”; it does not move compilation into the runtime.
 - **P0-3 adopts the existing orchestrator plane program:** no second work object. Assist S2/S3/S4/S10 (#5340, #5341, #5522, #5527), then add replay-digest and reconciler-action tests. Its design is the companion orchestrator event-driven control-plane spec.
 

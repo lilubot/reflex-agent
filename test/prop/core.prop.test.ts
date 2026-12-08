@@ -66,6 +66,8 @@ function normMatcher(m: Reflex["match"]): string[] {
    return [m.kind, m.pattern];
   case "args":
    return [m.kind, m.path.join("."), m.source];
+  case "lines":
+   return [m.kind, m.mode, String(m.min), m.field, m.source];
   case "and":
   case "or":
    return [m.kind, ...m.matchers.flatMap(normMatcher)];

@@ -105,7 +105,7 @@ A written tool-time file is replayed over every recorded session with no model (
 fires before the failed check (recall, k of n), other sessions where it fires, and the calls it fires on. That is the
 number to tune against without live grids.
 
-**The base-rate bar from BR3 on (owner ruling, 2026-11-10).** BR1 and BR2 counted every shadow file a seen-twice group
+**The base-rate bar from BR3 on (2026-11-10).** BR1 and BR2 counted every shadow file a seen-twice group
 wrote (bar 5). Their files were almost all first-prompt injects, which are always-on lines, and BR2's one tool-time file
 fired on the rule's own remedy. From BR3 the count is of tool-time files only, and a file counts only on its replay:
 

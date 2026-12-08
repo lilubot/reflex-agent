@@ -29,7 +29,7 @@ function dedupeStrings(arr: readonly string[]): string[] {
  return out;
 }
 
-export function parseProfiles(content: string, filePath: string, userHome: string, p: PlatformPath = path): ProfilesConfig | ReflexError {
+export function parseProfiles(content: string, filePath: string, userHome: string, p: PlatformPath = path, projectRoot?: string): ProfilesConfig | ReflexError {
  const fail = (message: string): ReflexError => ({ path: filePath, message: `profiles.json: ${message}` });
  let parsed: unknown;
  try {
@@ -63,7 +63,7 @@ export function parseProfiles(content: string, filePath: string, userHome: strin
      if (val.length === 0 || val.length > 8 || val.some((x) => typeof x !== "string")) {
       return fail(`kind "${role}" write must be "none" or 1-8 path strings`);
      }
-     const roots = validateWriteRoots(val as string[], userHome, p);
+     const roots = validateWriteRoots(val as string[], userHome, p, projectRoot);
      if (!roots) return fail(`kind "${role}" has invalid write root`);
      write = { roots };
     } else {
@@ -152,7 +152,7 @@ export function loadProfiles(opts: {
     return undefined;
    }
   }
-  const parsed = parseProfiles(buf.toString("utf8"), filePath, userHome);
+  const parsed = parseProfiles(buf.toString("utf8"), filePath, userHome, path, opts.root);
   if ("message" in parsed) {
    errors.push(parsed);
    return undefined;

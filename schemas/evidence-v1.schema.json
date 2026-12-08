@@ -26,7 +26,10 @@
         "omp",
         "pi",
         "claude-code",
-        "codex"
+        "codex",
+        "antigravity",
+        "hermes",
+        "openclaw"
       ]
     },
     "project_key_hash": {

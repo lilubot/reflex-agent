@@ -1,6 +1,6 @@
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
 import { checkFlowInventory, inspectFlow, isFlowFile } from "../../src/core/flow.ts";
 import { loadReflexes } from "../../src/core/load.ts";
@@ -74,8 +74,7 @@ describe("standard library packs — inventory & flow-check", () => {
 
     const home = temp("load-home");
     const root = temp("load-root");
-    // Shipped packs only: the internal fleet-release-policy pack is export-ignored (test/packs/fleet-release-policy.test.ts).
-    cpSync(PACKS_DIR, join(home, "packs"), { recursive: true, filter: (p) => basename(p) !== "fleet-release-policy" });
+    cpSync(PACKS_DIR, join(home, "packs"), { recursive: true });
     writeFileSync(join(root, "package.json"), "{}");
     writeFileSync(join(root, "pyproject.toml"), "");
     const loaded = loadReflexes({ root, home, project: { key: projectKey(root), root }, isTrusted: () => false });

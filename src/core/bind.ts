@@ -19,6 +19,18 @@ const INVALID_SUBAGENT: SubagentBinding = { write: { roots: [] }, flows: [], inv
 const expandHome = (t: string, home: string, p: PlatformPath): string =>
  t === "~" || t.startsWith("~/") || t.startsWith("~\\") ? p.join(home, t.slice(1)) : t;
 
+/** `$ROOT`, `$ROOT/…` or `$ROOT\…` expands under `projectRoot` without escaping it; undefined on invalid escape or missing root. */
+const expandProjectRoot = (t: string, projectRoot: string | undefined, p: PlatformPath): string | undefined => {
+ if (t !== "$ROOT" && !t.startsWith("$ROOT/") && !t.startsWith("$ROOT\\")) return t;
+ if (!projectRoot || !isRootPath(projectRoot, p)) return undefined;
+ const base = p.resolve(projectRoot);
+ const tail = t === "$ROOT" ? "" : t.slice("$ROOT/".length);
+ const target = tail === "" ? base : p.resolve(base, tail);
+ const rel = p.relative(base, target);
+ if (rel.startsWith("..") || p.isAbsolute(rel)) return undefined;
+ return target;
+};
+
 /** Win32 absolute paths must name a drive or a complete UNC share, not just the current drive. */
 const isRootPath = (t: string, p: PlatformPath): boolean => {
  if (!p.isAbsolute(t)) return false;
@@ -36,13 +48,15 @@ const norm = (resolved: string, p: PlatformPath): string => {
 };
 
 /** Validate and normalize 1–8 write root candidates (shared by `reflex-bind:` and `profiles.json`). */
-export function validateWriteRoots(parts: readonly string[], home: string, p: PlatformPath = path): string[] | undefined {
+export function validateWriteRoots(parts: readonly string[], home: string, p: PlatformPath = path, projectRoot?: string): string[] | undefined {
  if (parts.length === 0 || parts.length > 8) return undefined;
  const roots: string[] = [];
  for (const part of parts) {
   const candidate = part.trim();
   if (candidate === "" || candidate.length > 1024 || CTRL.test(candidate)) return undefined;
-  const expanded = expandHome(candidate, home, p);
+  const rootExpanded = expandProjectRoot(candidate, projectRoot, p);
+  if (rootExpanded === undefined) return undefined;
+  const expanded = expandHome(rootExpanded, home, p);
   if (!isRootPath(expanded, p)) return undefined;
   const resolved = p.resolve(expanded);
   // Reject whole filesystems and Win32 device namespaces (not ordinary drive/UNC paths).

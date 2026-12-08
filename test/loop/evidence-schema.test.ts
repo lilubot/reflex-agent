@@ -25,7 +25,7 @@ describe("frozen evidence v1", () => {
   expect(validateEvidence(value)).toBe(true);
   value.rules = [];
   expect(validateEvidence(value)).toBe(true);
-  for (const runtime of ["omp", "pi", "claude-code", "codex"] as const) {
+  for (const runtime of ["omp", "pi", "claude-code", "codex", "antigravity", "hermes", "openclaw"] as const) {
    const candidate = fixture();
    candidate.runtime = runtime;
    expect(validateEvidence(candidate)).toBe(true);

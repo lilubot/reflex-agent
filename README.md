@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  Deterministic guardrails and verified workflows for coding agents — one zero-dependency TypeScript runtime across Claude Code, OpenAI Codex CLI, Vanilla Pi, and OMP.
+  Deterministic guardrails and verified workflows for coding agents — one zero-dependency TypeScript runtime across Claude Code, OpenAI Codex CLI, Vanilla Pi, OMP, Antigravity, Hermes Agent, and OpenClaw.
 </p>
 
 <p align="center">
@@ -20,13 +20,13 @@
 
 - **Rules fire at the moment that matters.** A plain `.md` rule blocks, injects, or asks on a prompt, tool call, tool result, or stop, instead of hoping the agent remembers a skill read at session start.
 - **Workflows are verified, not hoped for.** Multi-step flows are checked for reachability and deadlocks at load time and advance only on observed facts, such as a passing test run after the last edit.
-- **One runtime, four hosts, zero dependencies.** The same rules run on Claude Code, OpenAI Codex CLI, Vanilla Pi, and OMP from a Node-builtins-only runtime, and every rule is scored against a holdout so the ones that don't help get retired.
+- **One runtime, seven hosts, zero dependencies.** The same rules run on Claude Code, OpenAI Codex CLI, Vanilla Pi, OMP, Antigravity, Hermes Agent, and OpenClaw from a Node-builtins-only runtime, and every rule is scored against a holdout so the ones that don't help get retired.
 
 <p align="center">
   <img src="docs/demos/reflex-demo.svg" alt="Terminal demo: a Markdown rule blocks npm install, then a verified flow is installed and graphed" width="760" />
 </p>
 
-Skills tell an agent what to do at session start. Reflex enforces what matters at the moment a prompt, tool call, tool result, or stop fires — and measures whether each rule earns its keep. Every rule and flow is a plain `.md` file (`data`, never executable code), pinned by 31 conformance suites (1,616 cases) and backed by a zero-dependency Node/TypeScript runtime.
+Skills tell an agent what to do at session start. Reflex enforces what matters at the moment a prompt, tool call, tool result, or stop fires — and measures whether each rule earns its keep. Every rule and flow is a plain `.md` file (`data`, never executable code), pinned by 34 conformance suites (1,662 cases) and backed by a zero-dependency Node/TypeScript runtime.
 
 ## A Rule and a Flow
 
@@ -77,14 +77,14 @@ Role profiles (`profiles.json`) and parameterized sub-flows (`run: pack/child(ke
 }
 ```
 
-## Quickstart (Four Hosts)
+## Quickstart (Seven Hosts)
 
-Requires Node >= 22 (or Bun >= 1.3). No Python, YAML parser, or background daemon.
+Requires Node >= 22 (or Bun >= 1.3). Zero runtime dependencies, no YAML parser, and no background daemon (Hermes bridges through a thin stdlib-only Python stub to Node).
 
 Install the release tarball from GitHub (Reflex is not published to the npm registry):
 
 ```sh
-npm install -g https://github.com/lilubot/reflex-agent/releases/download/v0.2.0/reflex-0.2.0.tgz
+npm install -g https://github.com/lilubot/reflex-agent/releases/download/v0.3.0/reflex-0.3.0.tgz
 reflex init --host auto --dry-run --json
 reflex init --host auto --yes
 ```
@@ -102,11 +102,28 @@ node dist/reflex-cli.js init --host auto --yes
 
 From a checkout, every `reflex` command below runs as `node dist/reflex-cli.js`; `pnpm link --global` puts `reflex` on your `PATH`.
 
-`reflex init` detects installed hosts and configures each non-destructively:
-- **Claude Code** (`~/.claude/settings.json` or `--local .claude/`): backup-protected hook merger via `dist/reflex-cc.js` (`Bash`->`bash`, `Edit`/`Write`->`edit`).
-- **OpenAI Codex CLI** (`~/.codex/` or `--local` / `--plugin`): `hooks.json` with `shell`/`exec_command`->`bash` and `apply_patch`->`edit` aliasing and exit-code-`2` stderr blocks via `dist/reflex-hook.js`.
-- **Vanilla Pi** (`~/.pi/agent/extensions/reflex.js`): stock Pi extension adapter (`dist/reflex-pi.js`).
-- **OMP** (`~/.omp/agent/extensions/reflex.js`): in-process extension (`dist/reflex.js`) with `HostProvider` extension seam.
+`reflex init` uses `HOST_REGISTRY` (`src/hosts/registry.ts`) to detect installed hosts and configure each idempotently with symlink checks and raw backups:
+
+| Host | Install path (`--local` / `--plugin`) | Runtime & honest capability limits |
+|---|---|---|
+| **Claude Code** (`claude-code`) | `~/.claude/settings.json` (`--local .claude/`, no `--plugin`) | `dist/reflex-cc.js`: full prompt/tool/result/stop enforcement (`Bash`->`bash`, `Edit`/`Write`->`edit`); 8-turn continuation cap; no `PostToolBatch` or background `FACT` intake |
+| **Codex CLI** (`codex`) | `~/.codex/hooks.json` (`--local .codex/`, `--plugin .codex-plugin/`) | `dist/reflex-hook.js --host codex`: `shell`/`exec_command`->`bash`, `apply_patch`->`edit`; exit-`2` stderr blocks; `ask` fails closed to deny |
+| **Vanilla Pi** (`pi`) | `~/.pi/agent/extensions/reflex.js` (global only) | `dist/reflex-pi.js`: in-process extension with full prompt/tool/result/stop and session compaction hooks |
+| **OMP** (`omp`) | `~/.omp/agent/extensions/reflex.js` (global only) | `dist/reflex.js`: full in-process extension with `HostProvider` claims, bash metadata normalization, and branch pause |
+| **Antigravity** (`antigravity`) | `~/.gemini/config/plugins/reflex/` (`--local .agents/plugins/reflex/`, `--plugin --dir <out>`) | `dist/reflex-hook.js --host antigravity`: `PreInvocation` veto (`terminate`) + `PreToolUse` `deny`/`ask` + `Stop` `continue`; `PostToolUse` omits stdout (`error`/`rejected` flags only); tool injects defer to `PostInvocation`/`PreInvocation` |
+| **Hermes Agent** (`hermes`) | `~/.hermes/plugins/reflex/` (`--local .hermes/plugins/reflex/`, `--plugin --dir <out>`) | `plugin.yaml` + stdlib Python `__init__.py` -> `dist/reflex-hook.js --host hermes`: `pre_llm_call` `{ context }` + `pre_tool_call` `{ action: "block" }`; inject-only prompts (`promptVeto: "none"`), `ask` fails closed to block, `post_llm_call` observer-only (`stopTiming: "none"`), tool injects defer to `pre_llm_call` |
+| **OpenClaw** (`openclaw`) | `~/.openclaw/extensions/reflex/` (no `--local`, `--plugin --dir <out>`) | `dist/reflex-openclaw.js` (`openclaw.plugin.json` + `package.json`): in-process ESM via `api.on(...)` + `ctx.sessionKey` isolation; inject-only `prependContext` (`promptVeto: "none"`), `ask` fails closed to block, `agent_end` observer-only (`stopTiming: "none"`), tool injects defer to `before_prompt_build` |
+
+Host enablement notes: on **Hermes 0.19.0+**, user plugins are opt-in — run `hermes plugins enable reflex` (or add `reflex` to `plugins.enabled` in `config.yaml`). On **OpenClaw 2026.11.13+**, `before_tool_call` / `after_tool_call` run out of the box; set `plugins.entries.reflex.hooks.allowPromptModification: true` and `allowConversationAccess: true` to enable prompt injection and `agent_end` text logging.
+
+Generate standalone plugins or invoke the shared hook runner directly:
+
+```sh
+reflex init --host antigravity --plugin --dir ./dist-ag --yes --json
+reflex init --host hermes --plugin --dir ./dist-hermes --yes --json
+reflex init --host openclaw --plugin --dir ./dist-openclaw --yes --json
+node dist/reflex-hook.js --host antigravity status --json
+```
 
 Drop a project rule in `.reflex/`, approve its SHA-256 hash, validate, and trace a signal in under five seconds:
 
@@ -127,7 +144,7 @@ reflex add node-pnpm --dry-run --json
 
 ## For AI Agents
 
-Read [`llms.txt`](llms.txt) for the complete zero-ambiguity Grammar v1.1, Flow v1, `when:`, `profiles.json`, and `pack.json` cheat sheet plus copy-paste templates. Load [`skills/reflex/SKILL.md`](skills/reflex/SKILL.md) for non-interactive setup (`--dry-run --json` / `--yes --json`) and `<5s` self-verification (`reflex check` / `reflex trace`), or [`skills/reflex-behavior-studio/SKILL.md`](skills/reflex-behavior-studio/SKILL.md) to compile and tune skills. Machine-readable schemas live in [`schemas/pack.schema.json`](schemas/pack.schema.json), [`schemas/profiles.schema.json`](schemas/profiles.schema.json), and [`schemas/evidence-v1.schema.json`](schemas/evidence-v1.schema.json).
+Read [`llms.txt`](llms.txt) for the complete zero-ambiguity Grammar v1.1, Flow v1, `when:`, `profiles.json`, and `pack.json` cheat sheet plus copy-paste templates. Load [`skills/reflex/SKILL.md`](skills/reflex/SKILL.md) for non-interactive setup (`--dry-run --json` / `--yes --json`) and `<5s` self-verification (`reflex check` / `reflex trace`), or [`skills/reflex-behavior-studio/SKILL.md`](skills/reflex-behavior-studio/SKILL.md) to compile and tune skills. Machine-readable schemas live in [`schemas/pack.schema.json`](schemas/pack.schema.json), [`schemas/profiles.schema.json`](schemas/profiles.schema.json), [`schemas/agent-bundle.schema.json`](schemas/agent-bundle.schema.json), and [`schemas/evidence-v1.schema.json`](schemas/evidence-v1.schema.json).
 
 ## CLI Reference
 
@@ -135,15 +152,16 @@ Every command supports `--json` (`{ ok, ... }` with structured `{ code, file, li
 
 | Command | Purpose |
 |---|---|
-| `reflex init` | Auto-detect `claude-code`, `codex`, `pi`, `omp` and install or `--uninstall` hooks/extensions |
-| `reflex status [dir]` / `reflex trust [dir]` | Inspect loaded rules, untrusted hashes, pause state, and approve `.reflex/` hashes |
-| `reflex pause` / `reflex resume` | Suppress or restore hook actions across Claude Code and Codex while keeping logging active |
+| `reflex init` | Auto-detect or target `claude-code`, `codex`, `pi`, `omp`, `antigravity`, `hermes`, `openclaw` (`--plugin`, `--local`, `--dir`, `--uninstall`, `--dry-run`, `--yes`) |
+| `reflex status [dir]` / `reflex trust [dir]` / `reflex doctor` | Inspect loaded rules, untrusted hashes, pause state, approve `.reflex/` hashes, and diagnose host/runtime setup |
+| `reflex pause` / `reflex resume` | Suppress or restore hook actions across `claude-code`, `codex`, `antigravity`, `hermes`, and `openclaw` while keeping logging active |
 | `reflex check [path...]` | Validate rules, flows (`E1`–`E7`), `profiles.json`, and `pack.json` manifests |
-| `reflex trace` | Simulate a single signal or replay a JSONL transcript with full match/skip diagnostics |
+| `reflex trace` | Simulate a single signal or replay a JSONL transcript across any host dialect (`--host`) with full match/skip diagnostics |
 | `reflex compile <SKILL.md>` | Lower a skill deterministically (`--deterministic`) into shadow flows/rules + thin pointer |
 | `reflex flow graph <flow.md>` | Verify `E1`–`E7` across ambient `run:` dependencies and emit a Mermaid diagram |
 | `reflex tune` | Run offline recursive flow/pack tuning with train/holdout regression checks |
 | `reflex add` / `reflex pack list\|verify\|remove` | Install, verify SHA-256 + `pack.json` dependencies, and manage packs (`state: shadow` for third-party) |
+| `reflex bundle build\|verify\|inspect` | Package, verify, and inspect portable multi-role agent bundles (`agent.json` + packs + `profiles.json` with `$ROOT` write roots) |
 | `reflex report` / `learn` / `review` / `distill` / `global` / `export` | Score holdout evidence, mine failure signatures, review proposals, and export `evidence-v1` envelopes |
 
 ## Built-in Packs (`packs/`)
@@ -180,7 +198,7 @@ Experimental lab harnesses live in the companion `reflex-lab` repository. Result
 
 ## Architecture & Prior Art
 
-Reflex separates host-neutral evaluation and state (`src/core/`, `src/runtime/`, `src/hooks/`) from thin host adapters (`src/omp/`, `src/pi/`, `src/claude-code/`, `src/codex/`) and delegates host-specific claims or ledger integrations through the `HostProvider` interface ([SPEC §12.2](docs/SPEC.md#122-host-providers)). Behavioral contracts are pinned in `conformance/*.jsonl` (31 suites, 1,616 cases).
+Reflex separates host-neutral evaluation, lifecycle engine, and state (`src/core/`, `src/runtime/`, `src/hooks/`, `src/hosts/registry.ts`) from thin host adapters (`src/omp/`, `src/pi/`, `src/claude-code/`, `src/codex/`, `src/antigravity/`, `src/hermes/`, `src/openclaw/`) and delegates host-specific claims or ledger integrations through the `HostProvider` interface ([SPEC §12.2](docs/SPEC.md#122-host-providers)). Behavioral contracts are pinned in `conformance/*.jsonl` (34 suites, 1,662 cases).
 
 ### Measurement & Pruning Loop
 

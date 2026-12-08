@@ -84,6 +84,7 @@ function formatMatcher(m: FlowMatcher | undefined): string | undefined {
  if (m.kind === "cmd") return `cmd "${m.pattern}"`;
  if (m.kind === "glob") return `path_glob:${m.pattern}`;
  if (m.kind === "args") return `args.${m.path.join(".")}~${m.source}`;
+ if (m.kind === "lines") return `${m.mode}>=${m.min}:${m.field}~${m.source}`;
  if (m.kind === "regex") return m.field ? `${m.field}~${m.source}` : m.source;
  if (m.kind === "and") return m.matchers.map((x) => formatMatcher(x)).filter(Boolean).join(", ");
  if (m.kind === "or") return m.matchers.map((x) => formatMatcher(x)).filter(Boolean).join(" | ");

@@ -4,6 +4,7 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REFLEX_VERSION } from "../core/pack-manifest.ts";
+import { registerBundleCommands } from "./bundle.ts";
 import { registerCoreCommands } from "./commands.ts";
 import { registerInitCommand } from "./init.ts";
 import { registerPackCommands } from "./packs-entry.ts";
@@ -18,6 +19,7 @@ export function createCliRegistry(): CliRegistry {
   registerCoreCommands(registry);
   registerWedgeCommands(registry);
   registerPackCommands(registry);
+  registerBundleCommands(registry);
   return registry;
 }
 

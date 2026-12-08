@@ -4,7 +4,7 @@
 // (missed guard) both fail. Captured outputs are verbatim from real tools, not paraphrases.
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
 import { evaluate } from "../../src/core/evaluate.ts";
 import { loadReflexes } from "../../src/core/load.ts";
@@ -13,8 +13,7 @@ import { DEFAULT_CONFIG } from "../../src/types.ts";
 
 const home = mkdtempSync(join(tmpdir(), "reflex-packs-home-"));
 const root = mkdtempSync(join(tmpdir(), "reflex-packs-root-"));
-// The export-ignored fleet-release-policy pack is not shipped; its corpus is test/packs/fleet-release-policy.jsonl.
-cpSync(join(import.meta.dir, "..", "..", "packs"), join(home, "packs"), { recursive: true, filter: (p) => basename(p) !== "fleet-release-policy" });
+cpSync(join(import.meta.dir, "..", "..", "packs"), join(home, "packs"), { recursive: true });
 writeFileSync(join(root, "package.json"), "{}"); // wakes node-pnpm
 writeFileSync(join(root, "pyproject.toml"), ""); // wakes python-uv
 afterAll(() => {

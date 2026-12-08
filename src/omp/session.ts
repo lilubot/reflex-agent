@@ -422,6 +422,7 @@ private restoreBranch(branch: SessionEntry[], preserveTurn: boolean, cwd = this.
   this.state.pendingPrompt = undefined;
   this.state.satisfiedGuards.clear();
   this.state.spentTurn.clear();
+  this.state.refusedThisTurn.clear();
   this.state.stopInjectedThisTurn = false;
   this.state.turnTools = [];
   this.state.shells.clear();

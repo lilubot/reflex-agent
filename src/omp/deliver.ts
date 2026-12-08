@@ -3,7 +3,7 @@ import { hostProfile } from "../core/hosts.ts";
 import type { ExtensionAPI, ExtensionContext, InputEvent, InputResult, BeforeAgentStartEvent, BeforeAgentStartResult, ToolCallEvent, ToolCallResult, ToolResultEvent, ToolResultResult, MessageEndEvent, SessionStopEvent, SessionStopResult } from "@oh-my-pi/pi-coding-agent";
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
-import { evaluate, isHeldOut, joinTail, outsideOf, parseSubagentBinding, resultRules } from "../core/index.ts";
+import { eligible, evaluate, isHeldOut, joinTail, outsideOf, parseSubagentBinding, resultRules } from "../core/index.ts";
 import { argKeys, createWorkTracker, poolVerdicts, scrub } from "../loop/index.ts";
 import { WORK_KINDS } from "../loop/work.ts";
 import { identityDigest } from "../loop/learn.ts";
@@ -13,9 +13,11 @@ import {
  DEFAULT_PROVIDER_TIMEOUT_MS,
  collectClaim,
  hasProviderHook,
+ keepBlockedForTurn,
  notifyOnSignal,
  resolveSignal,
  runBounded,
+ safeBlockForTool,
  safeExemptTool,
  signalMetadata,
  SPENT_TYPE,
@@ -31,7 +33,7 @@ import { flowResultText } from "./tool-output.ts";
 /** Stable once: session allowance key (#116): the rule's file path survives content edits,
  * so a mid-session pack redeploy cannot mint a fresh allowance per hash (ids alone collide
  * across packs). The content hash stays the trust and log identity. */
- const spendKeyOf = (r: Pick<Reflex, "path">): string => r.path.replace(/\\/g, "/");
+  const spendKeyOf = (r: Pick<Reflex, "path">): string => r.path.replace(/\\/g, "/");
 
 /** Delivered once:session guards keyed by tool NAME spend their content hash too (#6005): the
  * name, not a command, is what a branch restore can still see. Command-keyed guards restore
@@ -177,6 +179,23 @@ export class Delivery {
   return isCurrent() ? resolution : undefined;
  }
 
+ /** Resolve a tool signal, then let a provider mark an eligible un-matched `do: block` rule firing
+  * (#8809: shell mutations the pack regex cannot express). A marked block outranks ask/inject. */
+ private async resolveTool(
+  rules: Reflex[],
+  signal: Signal,
+  activeFlows: readonly ActiveFlowRef[],
+ ): Promise<SignalResolution | undefined> {
+  const result = await this.resolve(rules, signal, activeFlows);
+  if (!result || result.verdict.block || !hasProviderHook(this.providers, "blockForTool")) return result;
+  const rule = rules.find((r) =>
+   r.on === "tool" && r.do === "block" && r.state !== "shadow"
+   && eligible(r, signal, { activeFlows }) && safeBlockForTool(this.providers, r, signal));
+  if (!rule) return result;
+  const hit: Fired = { reflex: rule, shadow: false };
+  return { ...result, verdict: { inject: [], block: hit, fired: [...result.verdict.fired, hit] } };
+ }
+
 
  /**
    * Spent session reflexes still log shadow fires, but never act again. Turn injects
@@ -207,7 +226,9 @@ export class Delivery {
     eligible.push({ ...r, state: "shadow" });
     continue;
    }
-   const used = this.state.spent.has(spendKeyOf(r)) || this.state.spent.has(r.hash) || (r.on === "tool" && this.state.spentToolHashes.has(r.hash));
+   const key = spendKeyOf(r);
+   const used = !this.state.refusedThisTurn.has(key)
+    && (this.state.spent.has(key) || this.state.spent.has(r.hash) || (r.on === "tool" && this.state.spentToolHashes.has(r.hash)));
    eligible.push(r.once === "session" && used && r.state !== "shadow" ? { ...r, state: "shadow" } : r);
   }
   return eligible;
@@ -228,15 +249,24 @@ export class Delivery {
   for (const f of opts.delivered ?? []) {
    deliveredHashes.add(f.reflex.hash);
    if (f.reflex.once === "session") {
-    this.state.spent.add(spendKeyOf(f.reflex));
+    const key = spendKeyOf(f.reflex);
+    const alreadySpent = this.state.spent.has(key);
+    this.state.spent.add(key);
+    // #6674: a provider-marked refusal stays armed for every sibling call of this response;
+    // the session allowance is still persisted exactly once.
+    if (event === "tool" && f.reflex.do === "block" && keepBlockedForTurn(this.providers, f.reflex)) {
+     this.state.refusedThisTurn.add(key);
+    }
     // A delivered tool-name-keyed guard also spends its content hash on the live binding
     // (#6005): a redeploy under a new path is the same rule, not a fresh allowance.
     if (toolNameKeyed(f.reflex)) this.state.spentToolHashes.add(f.reflex.hash);
+    if (!alreadySpent) {
     try {
-     this.pi.appendEntry(SPENT_TYPE, { key: spendKeyOf(f.reflex), hash: f.reflex.hash }); // survives factory rebuilds and reloads
+      this.pi.appendEntry(SPENT_TYPE, { key, hash: f.reflex.hash }); // survives factory rebuilds and reloads
     } catch {
      try { this.state.flowUi?.ui.notify("reflex: session allowance was not persisted; retaining live spend", "warning"); } catch { /* best-effort diagnostic */ }
     }
+   }
    }
    if (f.reflex.once === "turn" && f.reflex.do === "inject") this.state.spentTurn.add(f.reflex.hash);
   }
@@ -620,10 +650,22 @@ export class Delivery {
    const signal: Signal = { event: "tool", paths, ...(toolArgs !== undefined ? { args: toolArgs } : {}), fields: { tool, command, path, content, outside, ...(this.state.isSub ? { sub: "1" } : {}) } };
    const { sessionId, controlSessionId, judgeGeneration } = this.state;
    const isCurrent = () => this.state.sessionId === sessionId && this.state.controlSessionId === controlSessionId && this.state.judgeGeneration === judgeGeneration;
-   const pCtx = this.buildProviderCtx(ctx.cwd, isCurrent, { command, commandCwd: str(event.input?.cwd), toolInput: event.input });
+   const pCtx = this.buildProviderCtx(ctx.cwd, isCurrent, {
+    command,
+    commandCwd: str(event.input?.cwd),
+    toolInput: event.input,
+    toolHistory: { lines: this.state.sessionTools, index: this.state.sessionTools.length - 1, rules: this.state.enabledReflexes },
+    getBranch: () => {
+     try {
+      return ctx.sessionManager.getBranch();
+     } catch {
+      return [];
+     }
+    },
+   });
    notifyOnSignal(this.providers, signal, event, pCtx);
    const armed = this.armed(ctx, signal, pCtx);
-   let resolution = await this.resolve(armed, signal, activeFlows);
+   let resolution = await this.resolveTool(armed, signal, activeFlows);
    if (!resolution || !isCurrent()) return undefined;
    if (!this.state.paused && hasProviderHook(this.providers, "beforeBlock")) {
     const blockingHits = resolution.verdict.fired.filter((hit) => !hit.shadow && hit.reflex.do === "block");
@@ -643,7 +685,7 @@ export class Delivery {
      }
      if (allowedKeys.size > 0) {
       const rearmed = this.armed(ctx, signal, pCtx).filter((r) => !allowedKeys.has(`${r.path}\0${r.hash}`));
-      resolution = await this.resolve(rearmed, signal, activeFlows);
+      resolution = await this.resolveTool(rearmed, signal, activeFlows);
       if (!resolution || !isCurrent()) return undefined;
      }
     }
@@ -776,9 +818,11 @@ export class Delivery {
     command: str(event.input?.command),
     stdout: text,
     commandCwd: str(event.input?.cwd),
+    warn: (message) => _ctx.ui.notify(message, "warning"),
    });
    if (errorKnown) {
-    notifyOnSignal(this.providers, resultSignal, event, pCtx);
+    await notifyOnSignal(this.providers, resultSignal, event, pCtx);
+    if (!isCurrent()) return undefined;
     if (hasProviderHook(this.providers, "getClaim")) this.state.claim = collectClaim(this.providers, pCtx);
     const hasAsync = event.details !== undefined && Object.hasOwn(event.details, "async");
     if (hasAsync) {
@@ -859,6 +903,7 @@ export class Delivery {
   // #117: tool lines survive turn boundaries so the run's stop sees them all; the clear
   // lives at root dispatch (before_agent_start), not input ingress.
   this.state.spentTurn.clear(); // a new host turn rearms once: turn injections
+  this.state.refusedThisTurn.clear(); // sibling refusals end with the response (#6674)
   this.state.shells.clear(); // every call of the previous response has resulted by now
   this.flowRt.turn(); // SPEC §13.6: a still-bound producer was admitted in an earlier turn — release it
  }

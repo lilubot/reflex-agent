@@ -500,7 +500,7 @@ const ranked = (m: Map<string, number>): FlowRunCount[] =>
  * activation, so counts are per run, never per session or per event-burst. A row before a flow's
  * first activation belongs to no run and is not counted. `waitUserRuns` is derived ONLY from the
  * activation's last `step` row (`terminal` wait/user, or `disposition: "Yield"`): logs whose step
- * rows carry neither — the deployed seat pin — report zero rather than a guess.
+ * rows carry neither — legacy logs — report zero rather than a guess.
  */
 export function flowRunStats(rows: LogRow[]): FlowRunStat[] {
  const stats = new Map<string, FlowRunStat>();

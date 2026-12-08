@@ -1,19 +1,19 @@
-# Reflex (`llms.txt`) — Agent Quick Reference (v0.2.0)
+# Reflex (`llms.txt`) — Agent Quick Reference (v0.3.0)
 
-Reflex enforces declarative guardrails and step-gated workflows for coding agents (`claude-code`, `codex`, `pi`, `omp`). Every rule or flow is a data-only `.md` file; the zero-dependency Node/TypeScript runtime is the only code. Project files (`.reflex/*.md`, `.reflex/profiles.json`) are hash-trusted in `<home>/trust.json` (`REFLEX_HOME` or `~/.reflex`). User (`<home>/*.md`), pack (`<home>/packs/<name>/*.md`), and harness (`<home>/learned/_harness/*.md`) scopes are auto-trusted; third-party packs installed with `reflex add` are forced to `state: shadow`.
+Reflex enforces declarative guardrails and step-gated workflows for coding agents (`claude-code`, `codex`, `pi`, `omp`, `antigravity`, `hermes`, `openclaw`). Every rule or flow is a data-only `.md` file; the zero-dependency Node/TypeScript runtime is the only code. Project files (`.reflex/*.md`, `.reflex/profiles.json`) are hash-trusted in `<home>/trust.json` (`REFLEX_HOME` or `~/.reflex`). User (`<home>/*.md`), pack (`<home>/packs/<name>/*.md`), and harness (`<home>/learned/_harness/*.md`) scopes are auto-trusted; third-party packs installed with `reflex add` are forced to `state: shadow`.
 
 ## Non-Interactive Setup & Self-Test (Exit: 0=ok, 1=check/runtime fail, 2=usage error)
 
 ```sh
-reflex init --host auto --dry-run --json      # preview hook/extension changes
-reflex init --host auto --yes --json          # install for detected hosts
+reflex init --host auto --dry-run --json      # preview hook/extension/plugin changes
+reflex init --host auto --yes --json          # install for detected hosts (supports --local / --plugin --dir <out>)
 reflex trust . --yes --json                   # approve .reflex/*.md & profiles.json hashes
 reflex check . --json                         # validate rules/flows/profiles (uses REFLEX_HOME env; no --home flag)
-reflex trace --event tool --tool bash --command "npm install" --dir . --json
+reflex trace --event tool --tool bash --command "npm install" --dir . --host auto --json
 reflex trace --event tool --tool bash --command "npm --version" --dir . --json
 ```
 
-All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, exitCode, errors: [{ code, file, line, message, hint }] }`). Mutating commands (`init`, `trust`, `pause`, `resume`, `add`, `pack remove`, `learn`, `review`, `global`, `tune`) support `--dry-run` and `--yes` (`compile` is non-interactive with `--dry-run`).
+All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, exitCode, errors: [{ code, file, line, message, hint }] }`). Mutating commands (`init`, `trust`, `pause`, `resume`, `add`, `pack remove`, `learn`, `review`, `global`, `tune`) support `--dry-run` and `--yes` (`compile` is non-interactive with `--dry-run`). Host capability limits: Antigravity `PostToolUse` omits stdout and defers tool injects; Hermes (`reflex-hook --host hermes`) and OpenClaw (`dist/reflex-openclaw.js`) have `promptVeto: "none"`, `stopTiming: "none"`, deferred tool injects, and fail-closed `ask` -> block (`--local` unsupported on `pi`, `omp`, `openclaw`; `--plugin` supported on `codex`, `antigravity`, `hermes`, `openclaw`).
 
 ## Exact Grammar v1.1 & Schema Reference
 
@@ -22,15 +22,17 @@ All commands accept `--json` (`{ ok: true, ... }` or `{ ok: false, exitCode, err
 - **Event `MATCH_FIELDS`** (default when `<field>~` omitted: `prompt->text`, `tool->command`, `result->text`, `stop->text`):
   `prompt`: `text` | `tool`: `command`, `content`, `outside`, `path`, `tool` | `result`: `text`, `tool` | `stop`: `session_tools`, `text`, `tool_calls`, `tools`.
 - **Grammar v1.1 matchers** (regexes are case-insensitive, no `m` flag, `<=300` chars; `cmd`, `path_glob:`, `args.` are `on: tool` only):
-  - `cmd "git push -f|--force"` — argv-aware shell parser (strips env vars, `cd`, wrappers `env`/`sudo`/`rtk`, `sh -c`, normalizes `.exe`/`.cmd`)
+  - `cmd "git push -f|--force"` — argv-aware shell parser (strips env vars, `cd`, wrappers `env`/`sudo`/`rtk`, shell control-flow keywords, `sh -c`, normalizes `.exe`/`.cmd`, lexes quoted/unquoted heredocs)
   - `path_glob:src/**/*.ts` — case-insensitive glob (`*`, `**`, `?`, `[...]`) against `Signal.paths` / `path`
   - `args.<dotpath>~<regex>` — structured JSON arg lookup (`Object.hasOwn`, 1–16 segments)
+  - `tools:count>=N:<regex>` / `session_tools:repeat>=N:<regex>` — line-count and consecutive-repeat matchers on `on: stop` (`tools`, `session_tools`)
   - Combinators: `,` (AND) binds tighter than `|` (OR across branches with explicit `field~`, `cmd `, `path_glob:`, `args.` prefixes)
 - **`when:` clauses** (comma-AND): `has:<rel-path>`, `remote~<regex>`, `failed` (`on: result` only), `sub` (`tool|result` or lightweight `start: tool|result` `terminal: done` flows), `flow:<scope>/<id>[#<step>]`, `!flow:<scope>/<id>[#<step>]` (reflexes only), `kind:<role>`, `model~<regex>`, `env:<name>`.
 - **Flow v1** (`flow: 1`, `start: prompt|tool|result <FlowMatcher> | parent`, optional `params:`, `key: thread|task`, `ttl: <N><s|m|h|t>`, `state:`, `when:`, `lifecycle:`):
   - `## facts` (optional `from:`, `shared:`, `<fact>: <v1> | <v2>`, `?` = unknown)
   - `## <step>` (`when:` req; `act:`/`read:` + `sets:` or `ok:`/`fail:` `[cond] => fact=val`, optional `unless:`, `source:`, `force:`, `recap:`, `silent: true`; OR `terminal: done|wait|user` + `owner:`; OR `run: <scope>/<id>[(k=v)]`). `## never` (`<step> when <guard>`). Static verifier `E1`–`E7`.
-- **`profiles.json`** (`<home>/profiles.json` or hash-trusted `.reflex/profiles.json`): `{ "kinds": { "<role>": { "write": "none" | ["~/..."|"/..."], "packs": ["<name>"], "flows": ["<scope>/<id>"] } } }`.
+- **`profiles.json`** (`<home>/profiles.json` or hash-trusted `.reflex/profiles.json`): `{ "kinds": { "<role>": { "write": "none" | ["~/..."|"/..."|"$ROOT/..."], "packs": ["<name>"], "flows": ["<scope>/<id>"] } } }`.
+- **Portable bundles (`agent.json`)**: `reflex bundle build|verify|inspect` packages packs, roles (`$ROOT`), and host hooks (`--home`, `--kind`) with automatic subagent kind pinning via `SubagentStart`/`SubagentStop`. Diagnose setup with `reflex doctor --json`.
 - **`pack.json`** (`<home>/packs/<name>/pack.json`): `{ "name", "version", "description"?, "reflexMin"?, "depends"?: ["<name>@<range>"], "pairsWithSkill"?, "corpus"? }`.
 
 ## 5 Canonical Templates
@@ -98,4 +100,4 @@ Run `bun test` or `pnpm check` and confirm it passes.
 
 - Compile & graph: `reflex compile SKILL.md --deterministic --dry-run --json`, `reflex flow graph .reflex/flow.md --json`, `reflex tune --offline --dry-run --json`
 - Packs: `reflex add <builtin|github:owner/repo[@ref]> --dry-run --json`, `reflex pack list|verify|remove --json`
-- Docs & schemas: [`README.md`](README.md) | [`docs/SPEC.md`](docs/SPEC.md) | [`skills/reflex/SKILL.md`](skills/reflex/SKILL.md) | [`skills/reflex-behavior-studio/SKILL.md`](skills/reflex-behavior-studio/SKILL.md) | [`packs/`](packs/) | [`schemas/pack.schema.json`](schemas/pack.schema.json) | [`schemas/profiles.schema.json`](schemas/profiles.schema.json) | [`schemas/evidence-v1.schema.json`](schemas/evidence-v1.schema.json)
+- Docs & schemas: [`README.md`](README.md) | [`docs/SPEC.md`](docs/SPEC.md) | [`skills/reflex/SKILL.md`](skills/reflex/SKILL.md) | [`skills/reflex-behavior-studio/SKILL.md`](skills/reflex-behavior-studio/SKILL.md) | [`packs/`](packs/) | [`schemas/pack.schema.json`](schemas/pack.schema.json) | [`schemas/profiles.schema.json`](schemas/profiles.schema.json) | [`schemas/agent-bundle.schema.json`](schemas/agent-bundle.schema.json) | [`schemas/evidence-v1.schema.json`](schemas/evidence-v1.schema.json)

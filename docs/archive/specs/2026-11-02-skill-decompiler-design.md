@@ -505,7 +505,7 @@ arms, families, scorer (`g1c()`) and bar as §13, six new requests, seed 2026111
   checks reporter output only); the verifier's `lockViaTool` and `allTested` read false for it (a single loop runs
   `lock.mjs` and the tests; `pass` does not read them).
 
-**Owner ruling, 2026-11-10: G1 on the Claude Code host is closed on this round, Node 26 only.** The token saving held
+**Decision, 2026-11-10: G1 on the Claude Code host is closed on this round, Node 26 only.** The token saving held
 in four rounds (52%, 49%, 43%, 28%) and success is within the margin; no further pass-rate round is planned. OMP G1 is
 a separate gate and stays open.
 

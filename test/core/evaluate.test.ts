@@ -201,6 +201,13 @@ describe("Grammar v1.1 evaluate: unless, cmd segments, path_glob paths, args", (
     expect(regexMatches(mixed, { event: "tool", fields: { tool: "bash", command: 'git push --force ; echo "unclosed' } })).toBe(true);
   });
 
+  test("cmd + unless: a heredoc closed by `)` on its own line is not re-lexed in the residual (#361)", () => {
+    const r = parse('on: tool\nmatch: cmd "acme run"\nunless: cmd "gh pr merge"\ndo: block');
+    const command =
+      "gh issue close 6906 --comment \"$(cat <<'EOF'\nit's `acme run --project p --config c` (don't run it bare)\nEOF\n)\"";
+    expect(regexMatches(r, { event: "tool", fields: { tool: "bash", command } })).toBe(false);
+  });
+
   test("path_glob + unless: path_glob evaluates per-path when Signal.paths has multiple entries", () => {
     const r = parse("on: tool\nmatch: tool~^edit$, path_glob:src/**/*.ts\nunless: path_glob:**/*.test.ts\ndo: block");
     expect(regexMatches(r, { event: "tool", fields: { tool: "edit" }, paths: ["docs/a.md", "src/a.test.ts"] })).toBe(false);

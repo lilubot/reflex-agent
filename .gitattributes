@@ -1,18 +1,4 @@
-# Conformance rows and fixtures are byte-exact contracts shared by the TS and Python drivers; never translate their newlines.
+# Conformance rows and fixtures are byte-exact contracts; never translate their newlines.
 conformance/** text eol=lf
 # Byte-exact CRLF fixture for D1 raw-byte SHA-256 provenance test (T2-R4-05).
 test/e2e/fixtures/skills/crlf-deploy.md -text
-# Internal-only paths stay out of the public mirror export (`git archive`, scripts/release/release.mjs).
-# Fleet workflows, OCR receipt and complex-workflow seat tooling, and the private->public release tooling itself.
-.github export-ignore
-scripts/ocr_* export-ignore
-scripts/test_ocr_* export-ignore
-scripts/complex-workflow export-ignore
-test/scripts/ocr-review.test.ts export-ignore
-scripts/release export-ignore
-test/release export-ignore
-# Names the private identifiers it bans; the release scrub gate covers the exported tree instead.
-test/repo-hygiene.test.ts export-ignore
-# Internal fleet policy pack and its corpus/replay test: never shipped in the public mirror export (git archive).
-packs/fleet-release-policy/ export-ignore
-test/packs/fleet-release-policy.* export-ignore

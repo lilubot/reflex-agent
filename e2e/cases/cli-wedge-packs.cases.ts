@@ -853,7 +853,7 @@ export const CASES: E2ECase[] = [
     area: 6,
     features: ["F-CLI-CORE"],
     wave: "v0.2-target",
-    name: "npm pack --dry-run produces clean tarball under 500 KB with zero lab/ or internal artifacts",
+    name: "npm pack --dry-run produces clean tarball under 600 KB with zero lab/ or internal artifacts",
     async run(ctx) {
       await ctx.withSandbox(async (sb) => {
         const npmCache = join(sb.root, "npm-cache");
@@ -873,7 +873,7 @@ export const CASES: E2ECase[] = [
         }>;
         assert(Array.isArray(parsed) && parsed.length >= 1, "npm pack --json must return array");
         const pkg = parsed[0]!;
-        assert(pkg.size < 500_000, `packed tarball size ${pkg.size} must be < 500,000 bytes`);
+        assert(pkg.size < 600_000, `packed tarball size ${pkg.size} must be < 600,000 bytes`);
         const filePaths = pkg.files.map((f) => f.path);
         assert(filePaths.includes("dist/reflex-cli.js"), "tarball must include dist/reflex-cli.js");
         for (const f of filePaths) {

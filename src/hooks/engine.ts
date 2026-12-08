@@ -10,6 +10,7 @@ import { readForecast } from "../core/forecast.ts";
 import { hostDiagnostics, hostProfile } from "../core/hosts.ts";
 import {
  activeProfileFor,
+ eligible,
  filterFlowsByProfile,
  filterReflexesByProfile,
  isHeldOut,
@@ -38,11 +39,19 @@ import { identityDigest } from "../loop/learn.ts";
 import { validUsageNumber } from "../loop/usage.ts";
 import { bindingOf, WORK_KINDS } from "../loop/work.ts";
 import {
+ collectClaim,
  createFlowRuntime,
+ DEFAULT_PROVIDER_TIMEOUT_MS,
  FLOW_TYPE,
+ hasProviderHook,
  JUDGE_TYPE,
  judgeUnavailable,
+ notifyOnSignal,
  resolveSignal,
+ restoreProviders,
+ runBounded,
+ safeBlockForTool,
+ safeExemptTool,
  signalMetadata,
  SPENT_TYPE,
  type FlowRuntime,
@@ -53,10 +62,13 @@ import type {
  Config,
  Fired,
  Flow,
+ FlowClaim,
  FlowSnapshot,
  ForecastFileV1,
  HostCapabilities,
  HostName,
+ HostProvider,
+ HostProviderContext,
  KindProfile,
  LogRow,
  ProfilesConfig,
@@ -78,6 +90,7 @@ import {
  journalTypes,
  loadCursor,
  pausedFlag,
+ readDeferredInjects,
  readJournal,
  readLastFlowSnapshots,
  readOpenBindings,
@@ -90,9 +103,10 @@ import {
  sweepJournals,
  appendJournal,
  verdictCursorPath,
- withLock,
+ withAsyncLock,
 } from "./journal.ts";
-import { HOOK_EVENTS, reflexHome, type HookEvent } from "./constants.ts";
+import { HOOK_EVENTS, reflexHome, type EngineHookEvent, type HookEvent } from "./constants.ts";
+import { createBoundedExec } from "./providers.ts";
 import {
  attributedReason,
  collectToolTargets,
@@ -105,15 +119,15 @@ import {
  type ToolInputOptions,
 } from "./tools.ts";
 
-export { HOOK_EVENTS, JUDGE_TYPE, reflexHome, type HookEvent };
+export { HOOK_EVENTS, JUDGE_TYPE, reflexHome, type EngineHookEvent, type HookEvent };
 
 export type HookOutput = Record<string, unknown>;
 
 export type HookOutcome =
  | { kind: "noop" }
- | { kind: "inject"; event: HookEvent; text: string }
- | { kind: "block"; event: HookEvent; reason: string }
- | { kind: "ask"; event: HookEvent; reason: string };
+ | { kind: "inject"; event: EngineHookEvent; text: string }
+ | { kind: "block"; event: EngineHookEvent; reason: string }
+ | { kind: "ask"; event: EngineHookEvent; reason: string };
 
 export interface HookProcessResult {
  exitCode: number;
@@ -133,6 +147,8 @@ export interface HookProjection {
 export interface HookOptions {
  /** Reflex home; default `$REFLEX_HOME`, else `~/.reflex`. */
  home?: string;
+ /** Default role `kind` when `REFLEX_KIND` is not set (e.g., from `--kind <role>` in an agent bundle). */
+ kind?: string;
  /** Test seam for project resolution: `git <args>` stdout in `cwd`, or undefined. */
  git?: (args: string[], cwd: string) => string | undefined;
  /** Deterministic judge/cancellation seams for adapter conformance. */
@@ -143,6 +159,10 @@ export interface HookOptions {
  runId?: () => string;
  readOnly?: boolean;
  observe?: (projection: HookProjection) => void;
+ /** Optional host-specific providers implementing SPEC §12.2 (`getClaim`, `exemptTool`, `beforeBlock`, `enrichRefusal`, `observeExternalFlow`, `onSignal`, `onRestore`). */
+ providers?: readonly HostProvider[];
+ /** Optional timeout in ms for async provider hooks; default `DEFAULT_PROVIDER_TIMEOUT_MS` (3000). */
+ providerTimeoutMs?: number;
 }
 
 export interface HookDialect {
@@ -151,12 +171,21 @@ export interface HookDialect {
  readonly journalPrefix: string;
  readonly journalDaysConfigKey: string;
  readonly commandName: string;
- readonly events: readonly HookEvent[];
+ readonly events: readonly string[];
  readonly supportsPostToolBatch: boolean;
  readonly supportsToolAsk: boolean;
+ readonly deferToolInject?: boolean;
+ readonly noticesOnPromptOnly?: boolean;
+ /** True when the host omits tool stdout on PostToolUse (e.g. Antigravity); exposes `ctx.stdout = undefined` to providers. */
+ readonly omitsToolStdout?: boolean;
  readonly toolInputOptions?: ToolInputOptions;
 
+ mapEvent?(event: string): EngineHookEvent | undefined;
+ parseInput?(raw: unknown, event: EngineHookEvent): Record<string, unknown> | undefined;
+ isResultError?(input: Record<string, unknown>): boolean;
+
  canVetoPrompt(caps: HostCapabilities): boolean;
+ canInjectPrompt?(caps: HostCapabilities): boolean;
  canParseErrors(caps: HostCapabilities): boolean;
  canEnforceStop(caps: HostCapabilities): boolean;
 
@@ -165,7 +194,7 @@ export interface HookDialect {
  bindTranscriptStart?(input: Record<string, unknown>, caps: HostCapabilities): Record<string, unknown> | undefined;
  extractTranscriptUsage?(input: Record<string, unknown>, startBinding: Record<string, unknown>, hostSession: string): Record<string, unknown>;
 
- formatOutcome(outcome: HookOutcome, takeNotices: () => string[]): HookProcessResult;
+ formatOutcome(outcome: HookOutcome, takeNotices: () => string[], event?: EngineHookEvent): HookProcessResult;
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
@@ -218,12 +247,16 @@ class HookSession {
  profiles: ProfilesConfig | undefined;
  activeProfile: KindProfile | undefined;
  runtimeCtx: { kind?: string; model?: string; env?: string } = {};
+ readonly providers: readonly HostProvider[];
+ readonly providerTimeoutMs: number;
+ claim: FlowClaim | undefined;
 
  constructor(
   readonly dialect: HookDialect,
   readonly home: string,
   readonly journal: string,
   readonly hostSession: string,
+  readonly controlSession: string,
   readonly agent: string | undefined,
   readonly options: HookOptions = {},
  ) {
@@ -232,6 +265,44 @@ class HookSession {
   const binding = this.entries[sinceType(this.entries, this.types.start) - 1];
   const writer = binding ? str(entryData(binding).writer) : undefined;
   this.writer = writer ?? hostSession;
+  this.providers = options.providers ?? [];
+  this.providerTimeoutMs = options.providerTimeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
+ }
+
+ buildProviderCtx(cwd: string, extra: Partial<HostProviderContext> = {}): HostProviderContext {
+  const isCurrent = () => this.options.signal?.aborted !== true;
+  return {
+   cwd,
+   projectRoot: this.project?.root,
+   sessionId: this.writer,
+   controlSessionId: this.controlSession,
+   isSub: this.isSub,
+   paused: this.paused,
+   isCurrent,
+   ...(this.options.signal !== undefined ? { signal: this.options.signal } : {}),
+   exec: createBoundedExec(this.project?.root ?? cwd),
+   persist: (customType, data) => {
+    if (isCurrent()) this.persist(customType, data);
+   },
+   ...extra,
+  };
+ }
+
+ restoreHostProviders(cwd: string): void {
+  if (this.providers.length === 0) return;
+  const pCtx = this.buildProviderCtx(cwd);
+  restoreProviders(this.providers, this.entries, pCtx);
+  if (hasProviderHook(this.providers, "getClaim")) {
+   this.claim = collectClaim(this.providers, pCtx);
+  }
+ }
+
+ async observeExternalFlows(cwd: string, extra: Partial<HostProviderContext> = {}): Promise<void> {
+  if (this.isSub || this.paused || !this.flowRt || this.providers.length === 0 || !hasProviderHook(this.providers, "observeExternalFlow")) {
+   return;
+  }
+  const pCtx = this.buildProviderCtx(cwd, extra);
+  await this.flowRt.observeExternalFlows(pCtx, pCtx.isCurrent);
  }
 
  get isSub(): boolean {
@@ -313,7 +384,22 @@ class HookSession {
  }
 
  resolveRuntimeContext(input: Record<string, unknown>): void {
-  const rawKind = process.env.REFLEX_KIND?.trim();
+  let rawKind: string | undefined;
+  if (this.isSub) {
+   const inputRole = str(input.agent_type)?.trim();
+   const persistedRoleEntry = [...this.entries].reverse().find((e) => e.customType === this.types.subkind);
+   const persistedRole = persistedRoleEntry ? str(entryData(persistedRoleEntry).kind)?.trim() : undefined;
+   const validInputRole = inputRole && inputRole.toLowerCase() !== "main" && VALID_ROLE_ID.test(inputRole) ? inputRole : undefined;
+   const validPersistedRole =
+    persistedRole && persistedRole.toLowerCase() !== "main" && VALID_ROLE_ID.test(persistedRole) ? persistedRole : undefined;
+   const subKind = validInputRole ?? validPersistedRole;
+   if (validInputRole && validInputRole !== validPersistedRole) {
+    this.persist(this.types.subkind, { kind: validInputRole });
+   }
+   rawKind = subKind || process.env.REFLEX_KIND?.trim() || this.options.kind?.trim();
+  } else {
+   rawKind = process.env.REFLEX_KIND?.trim() || this.options.kind?.trim();
+  }
   const kind = rawKind && VALID_ROLE_ID.test(rawKind) ? rawKind : undefined;
   const rawEnv = process.env.REFLEX_ENV?.trim();
   const env = rawEnv && VALID_ROLE_ID.test(rawEnv) ? rawEnv : undefined;
@@ -426,7 +512,23 @@ class HookSession {
   return resolved;
  }
 
- begin(event: HookEvent, input: Record<string, unknown>): boolean {
+ /** Resolve a tool signal, then let a provider mark an eligible un-matched `do: block` rule firing. */
+ private async resolveTool(
+  rules: Reflex[],
+  signal: Signal,
+  activeFlows: readonly ActiveFlowRef[],
+ ): Promise<SignalResolution | undefined> {
+  const result = await this.resolve(rules, signal, activeFlows);
+  if (!result || result.verdict.block || !hasProviderHook(this.providers, "blockForTool")) return result;
+  const rule = rules.find((r) =>
+   r.on === "tool" && r.do === "block" && r.state !== "shadow"
+   && eligible(r, signal, { activeFlows }) && safeBlockForTool(this.providers, r, signal));
+  if (!rule) return result;
+  const hit: Fired = { reflex: rule, shadow: false };
+  return { ...result, verdict: { inject: [], block: hit, fired: [...result.verdict.fired, hit] } };
+ }
+
+ begin(event: EngineHookEvent, input: Record<string, unknown>): boolean {
   const start = sinceType(this.entries, this.types.start);
   const fresh = start === 0 || (event !== "SessionEnd" && this.entries.slice(start).some((e) => e.customType === this.types.end));
   if (!fresh) return false;
@@ -467,8 +569,9 @@ class HookSession {
  }
 
  bindFlows(): void {
+  const profileFlowKeys = new Set(this.activeProfile?.flows ?? []);
   const subFlows = filterFlowsByProfile(
-   this.flows.filter((f) => f.when.some((c) => c.kind === "sub")),
+   this.flows.filter((f) => f.when.some((c) => c.kind === "sub") || (this.isSub && profileFlowKeys.has(`${f.scope}/${f.id}`))),
    this.home,
    this.activeProfile,
   );
@@ -491,7 +594,11 @@ class HookSession {
    nativeToolChoice: () => "unknown",
    writer: () => this.writer,
    isSub: () => this.isSub,
+   ...(this.isSub && profileFlowKeys.size > 0 ? { inherited: () => profileFlowKeys } : {}),
    runtimeContext: () => this.runtimeCtx,
+   claim: () => this.claim,
+   providers: this.providers,
+   providerTimeoutMs: this.providerTimeoutMs,
   });
   const last = readLastFlowSnapshots(this.entries);
   rt.restore(this.entries);
@@ -504,7 +611,7 @@ class HookSession {
    }
   }
   for (const [call, data] of readOpenBindings(this.entries, this.types)) rt.importBinding(call, data);
-  if (!this.options.readOnly && !this.isSub && this.activeProfile?.flows?.length) {
+  if (!this.options.readOnly && this.activeProfile?.flows?.length) {
    rt.activateProfileFlows(this.activeProfile.flows);
   }
   this.flowRt = rt;
@@ -530,7 +637,7 @@ class HookSession {
   };
  }
 
- armed(freshTurn = false): Reflex[] {
+ armed(freshTurn = false, toolSignal?: Signal, pCtx?: HostProviderContext): Reflex[] {
   const spent = readSpentSession(this.entries);
   const spentTurn = readSpentTurn(this.entries, this.types, freshTurn);
   let rejected: Set<string> | undefined;
@@ -548,6 +655,7 @@ class HookSession {
   for (const r of filterReflexesByProfile(this.reflexes, this.home, this.activeProfile)) {
    if (r.scope === "harness" && (poolBroken || rejected?.has(identityDigest(r)))) continue;
    if (r.once === "turn" && r.do === "inject" && spentTurn.has(r.hash)) continue;
+   if (toolSignal && this.providers.length > 0 && safeExemptTool(this.providers, r, toolSignal, pCtx)) continue;
    if (
     isHeldOut(r, {
      session: this.writer,
@@ -595,7 +703,17 @@ class HookSession {
  async prompt(input: Record<string, unknown>): Promise<HookOutcome> {
   if (this.isSub) return { kind: "noop" };
   const text = str(input.prompt) ?? "";
-  if (!this.dialect.canVetoPrompt(hostProfile(this.dialect.host))) {
+  const promptCwd = str(input.cwd) ?? this.project.root;
+  const promptSignal: Signal = { event: "prompt", fields: { text } };
+  if (this.providers.length > 0) {
+   const pCtx = this.buildProviderCtx(promptCwd);
+   await notifyOnSignal(this.providers, promptSignal, input, pCtx);
+   if (hasProviderHook(this.providers, "getClaim")) this.claim = collectClaim(this.providers, pCtx);
+  }
+  const caps = hostProfile(this.dialect.host);
+  const canVeto = this.dialect.canVetoPrompt(caps);
+  const canInject = this.dialect.canInjectPrompt ? this.dialect.canInjectPrompt(caps) : canVeto;
+  if (!canVeto && !canInject) {
    this.append({ ts: stamp(), kind: "prompt", text, session: this.writer, root: this.project.root });
    return { kind: "noop" };
   }
@@ -605,15 +723,15 @@ class HookSession {
    return { kind: "noop" };
   }
   const activeFlows = this.flowRt?.activeFlows({ event: "prompt", fields: { text } }) ?? [];
-  const resolved = await this.resolve(this.armed(true), { event: "prompt", fields: { text } }, activeFlows);
+  const resolved = await this.resolve(this.armed(true), promptSignal, activeFlows);
   if (!resolved) return { kind: "noop" };
   const v = resolved.verdict;
   this.append({ ts: stamp(), kind: "prompt", text, session: this.writer, root: this.project.root, ...signalMetadata(resolved) });
-  if (!this.paused && v.block) {
+  if (!this.paused && v.block && canVeto) {
    this.record(v, "prompt", [v.block]);
    return { kind: "block", event: "UserPromptSubmit", reason: attributedReason(v.block.reflex) };
   }
-  if (!this.paused && v.ask) {
+  if (!this.paused && v.ask && canVeto) {
    this.record(v, "prompt");
    return {
     kind: "block",
@@ -623,13 +741,30 @@ class HookSession {
   }
   this.persist(this.types.prompt);
   this.flowRt?.start("prompt", { text });
+  await this.observeExternalFlows(promptCwd);
   const flowText = this.flowRt?.stepText() ?? "";
-  if (this.paused) {
+  if (this.paused || !canInject) {
    this.record(v, "prompt");
    return { kind: "noop" };
   }
-  const inject = joinText(injectText(v), flowText);
-  this.record(v, "prompt", inject ? v.inject : []);
+  if (this.dialect.noticesOnPromptOnly) {
+   if (this.stopped.length > 0) {
+    this.notices.push(
+     `reflex: rule loading stopped at a cap (${this.stopped.join(", ")}) — later rules there are absent; run ${this.dialect.commandName} status`,
+    );
+   }
+   if (this.untrusted > 0) {
+    this.notices.push(`reflex: ${this.untrusted} untrusted project file(s) — review them, then run ${this.dialect.commandName} trust`);
+   }
+   if (this.invalid > 0) {
+    this.notices.push(`reflex: ${this.invalid} invalid rule file(s) — ${this.dialect.commandName} status lists them`);
+   }
+  }
+  const deferred = this.dialect.deferToolInject ? readDeferredInjects(this.entries, this.types) : [];
+  if (deferred.length > 0) this.persist(this.types.deferFlush);
+  const ruleInject = injectText(v);
+  const inject = joinText(...deferred, ruleInject, flowText);
+  this.record(v, "prompt", ruleInject ? v.inject : []);
   return inject ? { kind: "inject", event: "UserPromptSubmit", text: inject } : { kind: "noop" };
  }
 
@@ -659,18 +794,58 @@ class HookSession {
    line: `${baseFields.tool} ${baseFields.command ?? baseFields.path ?? ""}`.trim(),
    ...(call !== undefined ? { call } : {}),
   });
+  const toolCwd = str(input.cwd) ?? this.project.root;
+  const toolSignal: Signal = {
+   event: "tool",
+   ...(signalPaths !== undefined ? { paths: signalPaths } : {}),
+   ...(toolArgs !== undefined ? { args: toolArgs } : {}),
+   fields: { ...signalFields, ...(this.isSub ? { sub: "1" } : {}) },
+  };
+  const pCtx =
+   this.providers.length > 0
+    ? this.buildProviderCtx(toolCwd, {
+       command: baseFields.command,
+       toolInput: toolArgs,
+       commandCwd: str(toolArgs?.cwd) ?? str(toolArgs?.Cwd),
+      })
+    : undefined;
+  if (pCtx) {
+   await notifyOnSignal(this.providers, toolSignal, input, pCtx);
+   if (hasProviderHook(this.providers, "getClaim")) this.claim = collectClaim(this.providers, pCtx);
+  }
   const activeFlows = this.flowRt?.activeFlows({ event: "tool", fields: signalFields, ...flowExtra }) ?? [];
-  const resolved = await this.resolve(
-   this.armed(),
-   {
-    event: "tool",
-    ...(signalPaths !== undefined ? { paths: signalPaths } : {}),
-    ...(toolArgs !== undefined ? { args: toolArgs } : {}),
-    fields: { ...signalFields, ...(this.isSub ? { sub: "1" } : {}) },
-   },
-   activeFlows,
-  );
+  let resolved = await this.resolveTool(this.armed(false, toolSignal, pCtx), toolSignal, activeFlows);
   if (!resolved) return { kind: "noop" };
+  if (!this.paused && pCtx && hasProviderHook(this.providers, "beforeBlock")) {
+   const blockingHits = resolved.verdict.fired.filter((hit) => !hit.shadow && hit.reflex.do === "block");
+   if (blockingHits.length > 0) {
+    const allowedKeys = new Set<string>();
+    for (const hit of blockingHits) {
+     let exempted = false;
+     for (const p of this.providers) {
+      let beforeBlock: HostProvider["beforeBlock"];
+      try {
+       beforeBlock = p?.beforeBlock;
+      } catch {
+       continue;
+      }
+      if (typeof beforeBlock !== "function") continue;
+      const allow = await runBounded(() => beforeBlock.call(p, hit.reflex, toolSignal, pCtx), this.providerTimeoutMs, false);
+      if (!pCtx.isCurrent()) return { kind: "noop" };
+      if (allow === true) {
+       exempted = true;
+       break;
+      }
+     }
+     if (exempted) allowedKeys.add(`${hit.reflex.path}\0${hit.reflex.hash}`);
+    }
+    if (allowedKeys.size > 0) {
+     const rearmed = this.armed(false, toolSignal, pCtx).filter((r) => !allowedKeys.has(`${r.path}\0${r.hash}`));
+     resolved = await this.resolveTool(rearmed, toolSignal, activeFlows);
+     if (!resolved || !pCtx.isCurrent()) return { kind: "noop" };
+    }
+   }
+  }
   const v = resolved.verdict;
   this.append({
    ts: stamp(),
@@ -701,6 +876,31 @@ class HookSession {
    return { kind: "noop" };
   }
   if (v.block) {
+   if (pCtx) {
+    const blocks = v.fired.filter((hit) => !hit.shadow && hit.reflex.do === "block");
+    const reasons: string[] = [];
+    for (const hit of blocks) {
+     const extras: string[] = [];
+     for (const p of this.providers) {
+      let enrichRefusal: HostProvider["enrichRefusal"];
+      try {
+       enrichRefusal = p?.enrichRefusal;
+      } catch {
+       continue;
+      }
+      if (typeof enrichRefusal !== "function") continue;
+      const extra = await runBounded(() => enrichRefusal.call(p, hit.reflex, toolSignal, pCtx), this.providerTimeoutMs, undefined);
+      if (!pCtx.isCurrent()) return { kind: "noop" };
+      if (typeof extra === "string") {
+       const cleaned = extra.replace(/^(?:\r?\n)+/, "");
+       if (cleaned.trim() !== "") extras.push(cleaned);
+      }
+     }
+     reasons.push(attributedReason(hit.reflex, extras.length > 0 ? `${hit.reflex.body}\n\n${extras.join("\n\n")}` : hit.reflex.body));
+    }
+    this.record(v, "tool", blocks, call);
+    return { kind: "block", event: "PreToolUse", reason: reasons.join("\n\n") };
+   }
    this.record(v, "tool", [v.block], call);
    return { kind: "block", event: "PreToolUse", reason: attributedReason(v.block.reflex) };
   }
@@ -753,32 +953,65 @@ class HookSession {
   const midBatch = this.midBatch();
   const inject = joinText(reflexText, midBatch ? "" : this.flowRt?.stepText() ?? "");
   this.record(v, "tool", reflexText ? v.inject : [], call);
+  if (this.dialect.deferToolInject) {
+   if (inject) {
+    this.persist(this.types.deferInject, { text: inject, sourceEvent: "PreToolUse", ...(call !== undefined ? { call } : {}) });
+   }
+   return { kind: "noop" };
+  }
   return inject ? { kind: "inject", event: "PreToolUse", text: inject } : { kind: "noop" };
  }
 
  async result(input: Record<string, unknown>, failed: boolean): Promise<HookOutcome> {
+  const effectiveFailed = failed || (this.dialect.isResultError?.(input) ?? false);
   const name = str(input.tool_name) ?? "";
-  const tool = extractToolFields(this.dialect.host, name, undefined, this.dialect.toolInputOptions).tool;
+  const toolInputObj = plainObject(input.tool_input);
+  const extractedTool = extractToolFields(this.dialect.host, name, toolInputObj, this.dialect.toolInputOptions);
+  const tool = extractedTool.tool;
   const call = str(input.tool_use_id);
-  const errText = failed ? str(input.error) ?? "" : "";
-  const refused = failed && (this.dialect.isToolRefusal?.(input, errText) ?? false);
-  const { text, flowText } = failed
+  const errText = effectiveFailed ? str(input.error) ?? "" : "";
+  const refused = effectiveFailed && (this.dialect.isToolRefusal?.(input, errText) ?? false);
+  const { text, flowText } = effectiveFailed
    ? { text: errText, flowText: refused ? "" : errText }
    : extractResultText(this.dialect.host, name, input.tool_response);
-  const resultEvent: HookEvent = failed ? "PostToolUseFailure" : "PostToolUse";
+  const resultEvent: HookEvent = effectiveFailed ? "PostToolUseFailure" : "PostToolUse";
+  const resultCwd = str(input.cwd) ?? this.project.root;
+  const canParseErrors = this.dialect.canParseErrors(hostProfile(this.dialect.host));
+  const resultSignal: Signal = {
+   event: "result",
+   fields: { tool, text, error: effectiveFailed ? "1" : undefined, ...(this.isSub ? { sub: "1" } : {}) },
+  };
+  const providerStdout = this.dialect.omitsToolStdout ? undefined : text;
+  const commandCwd = str(toolInputObj?.cwd) ?? str(toolInputObj?.Cwd);
 
-  if (!this.dialect.canParseErrors(hostProfile(this.dialect.host))) {
+  if (!canParseErrors) {
    this.append({
     ts: stamp(),
     kind: "result",
     tool,
-    error: failed,
+    error: effectiveFailed,
     text,
     ...(call !== undefined ? { call } : {}),
     session: this.writer,
     root: this.project.root,
    });
    return { kind: "noop" };
+  }
+
+  const pCtx =
+   this.providers.length > 0
+    ? this.buildProviderCtx(resultCwd, {
+       errorKnown: canParseErrors,
+       toolInput: toolInputObj,
+       command: extractedTool.command,
+       stdout: providerStdout,
+       commandCwd,
+      })
+    : undefined;
+  if (pCtx) {
+   await notifyOnSignal(this.providers, resultSignal, input, pCtx);
+   if (!pCtx.isCurrent()) return { kind: "noop" };
+   if (hasProviderHook(this.providers, "getClaim")) this.claim = collectClaim(this.providers, pCtx);
   }
 
   let pendingFields: Record<string, string | undefined> | undefined;
@@ -842,27 +1075,33 @@ class HookSession {
     pendingBackground ||
     (call !== undefined &&
      this.entries.some((e) => e.customType === this.types.bind && entryData(e).call === call && entryData(e).background === true));
-   if (background) this.flowRt.result(call, flowText, failed, "running");
+   if (background) this.flowRt.result(call, flowText, effectiveFailed, "running");
    else {
     this.flowRt.start("result", { tool, text });
-    this.flowRt.result(call, flowText, failed);
+    this.flowRt.result(call, flowText, effectiveFailed);
+    if (tool === "bash" && typeof extractedTool.command === "string") {
+     await this.observeExternalFlows(resultCwd, {
+      command: extractedTool.command,
+      stdout: providerStdout,
+      commandCwd,
+      toolInput: toolInputObj,
+     });
+     if (pCtx && !pCtx.isCurrent()) return { kind: "noop" };
+    }
    }
    if (call !== undefined && this.entries.some((e) => e.customType === this.types.bind && entryData(e).call === call)) {
     this.persist(this.types.unbind, { call });
    }
    if (this.dialect.supportsPostToolBatch && !this.midBatch()) this.persist(this.types.resulted);
   }
-  const resolved = await this.resolve(resultRules(this.armed(), this.lane, failed), {
-   event: "result",
-   fields: { tool, text, error: failed ? "1" : undefined, ...(this.isSub ? { sub: "1" } : {}) },
-  });
+  const resolved = await this.resolve(resultRules(this.armed(), this.lane, effectiveFailed), resultSignal);
   if (!resolved) return { kind: "noop" };
   const v = resolved.verdict;
   this.append({
    ts: stamp(),
    kind: "result",
    tool,
-   error: failed,
+   error: effectiveFailed,
    text,
    ...(call !== undefined ? { call } : {}),
    session: this.writer,
@@ -881,6 +1120,12 @@ class HookSession {
   const flowStep = !this.dialect.supportsPostToolBatch ? this.flowRt?.stepText() ?? "" : "";
   const combined = joinText(reflexText, flowStep);
   this.record(v, "result", reflexText ? v.inject : [], call);
+  if (this.dialect.deferToolInject) {
+   if (combined) {
+    this.persist(this.types.deferInject, { text: combined, sourceEvent: resultEvent, ...(call !== undefined ? { call } : {}) });
+   }
+   return { kind: "noop" };
+  }
   return combined ? { kind: "inject", event: resultEvent, text: combined } : { kind: "noop" };
  }
 
@@ -894,7 +1139,8 @@ class HookSession {
   const prompt = sinceType(this.entries, this.types.prompt);
   const sessionTools = readSessionTools(this.entries, this.types);
   const tools = sessionTools.filter((t) => t.i >= prompt).map((t) => t.line);
-  const resolved = await this.resolve(this.armed(), {
+  const stopCwd = str(input.cwd) ?? this.project.root;
+  const stopSignal: Signal = {
    event: "stop",
    fields: {
     text,
@@ -902,7 +1148,13 @@ class HookSession {
     session_tools: joinTail(sessionTools.map((t) => t.line)),
     tool_calls: String(countToolCalls(this.entries, this.types)),
    },
-  });
+  };
+  if (this.providers.length > 0) {
+   const pCtx = this.buildProviderCtx(stopCwd);
+   await notifyOnSignal(this.providers, stopSignal, input, pCtx);
+   if (hasProviderHook(this.providers, "getClaim")) this.claim = collectClaim(this.providers, pCtx);
+  }
+  const resolved = await this.resolve(this.armed(), stopSignal);
   if (!resolved) return { kind: "noop" };
   this.append({ ts: stamp(), kind: "stop", text, sourceTruncated: false, session: this.writer, root: this.project.root, ...signalMetadata(resolved) });
   if (this.paused) return { kind: "noop" };
@@ -916,6 +1168,7 @@ class HookSession {
    this.record(v, "stop", [v.block]);
    return block(attributedReason(v.block.reflex));
   }
+  await this.observeExternalFlows(stopCwd);
   const flowBlock = this.flowRt?.stop();
   if (flowBlock !== undefined) {
    this.record(v, "stop");
@@ -956,6 +1209,14 @@ class HookSession {
   return flowText ? { kind: "inject", event: "PostToolBatch", text: flowText } : { kind: "noop" };
  }
 
+ flushDeferred(): HookOutcome {
+  if (this.paused) return { kind: "noop" };
+  const deferred = readDeferredInjects(this.entries, this.types);
+  if (deferred.length === 0) return { kind: "noop" };
+  this.persist(this.types.deferFlush);
+  return { kind: "inject", event: "PostInvocation", text: joinText(...deferred) };
+ }
+
  sessionStart(): HookOutcome {
   if (this.untrusted > 0) {
    this.notices.push(`reflex: ${this.untrusted} untrusted project file(s) — review them, then run ${this.dialect.commandName} trust`);
@@ -963,6 +1224,48 @@ class HookSession {
   if (this.invalid > 0) {
    this.notices.push(`reflex: ${this.invalid} invalid rule file(s) — ${this.dialect.commandName} status lists them`);
   }
+  return { kind: "noop" };
+ }
+
+ subagentStart(): HookOutcome {
+  if (!this.isSub || this.paused) return { kind: "noop" };
+  const flowText = this.flowRt?.stepText() ?? "";
+  return flowText ? { kind: "inject", event: "SubagentStart", text: flowText } : { kind: "noop" };
+ }
+
+ async subagentStop(input: Record<string, unknown>): Promise<HookOutcome> {
+  if (!this.isSub || this.paused) return { kind: "noop" };
+  if (!this.dialect.canEnforceStop(hostProfile(this.dialect.host))) return { kind: "noop" };
+  const flowBlock = this.flowRt?.stop();
+  if (flowBlock !== undefined) {
+   this.persist(this.types.round);
+   return { kind: "block", event: "SubagentStop", reason: flowBlock };
+  }
+  const text = str(input.last_assistant_message) ?? "";
+  const sessionTools = readSessionTools(this.entries, this.types);
+  const stopSignal: Signal = {
+   event: "stop",
+   fields: {
+    text,
+    tools: sessionTools.map((t) => t.line).join("\n"),
+    session_tools: joinTail(sessionTools.map((t) => t.line)),
+    tool_calls: String(countToolCalls(this.entries, this.types)),
+   },
+  };
+  const resolved = await this.resolve(this.armed(), stopSignal);
+  if (!resolved) return { kind: "noop" };
+  const v = resolved.verdict;
+  const continuing = input.stop_hook_active === true;
+  if (v.block) {
+   this.record(v, "stop", [v.block]);
+   this.persist(this.types.round);
+   return { kind: "block", event: "SubagentStop", reason: attributedReason(v.block.reflex) };
+  }
+  if (v.ask) {
+   this.record(v, "stop");
+   return continuing ? { kind: "noop" } : { kind: "block", event: "SubagentStop", reason: attributedReason(v.ask.reflex) };
+  }
+  this.record(v, "stop");
   return { kind: "noop" };
  }
 
@@ -1005,25 +1308,26 @@ class HookSession {
 }
 
 /**
- * Host-neutral process-per-hook lifecycle engine.
- * Never throws into the host: any internal failure returns `{ exitCode: 0 }`.
+ * Host-neutral lifecycle engine for in-process callers (OpenClaw) and subprocess adapters.
+ * Never throws into the host: any internal or parse failure returns `{ exitCode: 0 }`.
  */
-export async function runHookEngine(
+export async function runHookInput(
  dialect: HookDialect,
  event: string,
- rawStdin: string,
+ rawInput: unknown,
  opts: HookOptions = {},
 ): Promise<HookProcessResult> {
  try {
   if (!(dialect.events as readonly string[]).includes(event)) return { exitCode: 0 };
-  let input: Record<string, unknown>;
+  const mappedEvent = dialect.mapEvent ? dialect.mapEvent(event) : (event as EngineHookEvent);
+  if (!mappedEvent) return { exitCode: 0 };
+  let input: Record<string, unknown> | undefined;
   try {
-   const parsed: unknown = JSON.parse(rawStdin);
-   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { exitCode: 0 };
-   input = parsed as Record<string, unknown>;
+   input = dialect.parseInput ? dialect.parseInput(rawInput, mappedEvent) : plainObject(rawInput);
   } catch {
    return { exitCode: 0 };
   }
+  if (!input) return { exitCode: 0 };
   const session = str(input.session_id);
   const cwd = str(input.cwd);
   if (!session || !cwd) return { exitCode: 0 };
@@ -1031,12 +1335,13 @@ export async function runHookEngine(
   const home = opts.home ?? reflexHome();
   const writerKey = agent ? `${session}:${agent}` : session;
   const journal = journalPath(home, writerKey, dialect.stateDir);
-  return await withLock(journal, async () => {
-   const h = new HookSession(dialect, home, journal, writerKey, agent, opts);
+  return await withAsyncLock(journal, async () => {
+   const h = new HookSession(dialect, home, journal, writerKey, session, agent, opts);
    h.resolveRuntimeContext(input);
    h.resolveProject(cwd, opts.git ?? defaultGit);
    h.load();
-   if (!opts.readOnly) h.begin(event as HookEvent, input);
+   if (!opts.readOnly) h.begin(mappedEvent, input);
+   h.restoreHostProviders(cwd);
    h.bindFlows();
    if (opts.readOnly) {
     opts.observe?.(h.projection());
@@ -1044,7 +1349,7 @@ export async function runHookEngine(
    }
    h.bindJudge();
    let outcome: HookOutcome;
-   switch (event as HookEvent) {
+   switch (mappedEvent) {
     case "SessionStart":
      outcome = h.sessionStart();
      sweepJournals(home, journal, journalDays(home, dialect.journalDaysConfigKey), dialect.stateDir);
@@ -1064,6 +1369,15 @@ export async function runHookEngine(
     case "PostToolBatch":
      outcome = h.batch();
      break;
+    case "SubagentStart":
+     outcome = h.subagentStart();
+     break;
+    case "SubagentStop":
+     outcome = await h.subagentStop(input);
+     break;
+    case "PostInvocation":
+     outcome = h.flushDeferred();
+     break;
     case "Stop":
      outcome = await h.stop(input);
      break;
@@ -1071,12 +1385,31 @@ export async function runHookEngine(
      outcome = h.sessionEnd(input);
      break;
    }
-   const takeNotices = () => (event === "SessionEnd" ? [] : h.unseen());
-   const result = dialect.formatOutcome(outcome, takeNotices);
+   const takeNotices = () => (mappedEvent === "SessionEnd" ? [] : h.unseen());
+   const result = dialect.formatOutcome(outcome, takeNotices, mappedEvent);
    opts.observe?.(h.projection());
    return result;
   });
  } catch {
   return { exitCode: 0 };
  }
+}
+
+/**
+ * Host-neutral process-per-hook lifecycle engine.
+ * Never throws into the host: any internal failure returns `{ exitCode: 0 }`.
+ */
+export async function runHookEngine(
+ dialect: HookDialect,
+ event: string,
+ rawStdin: string,
+ opts: HookOptions = {},
+): Promise<HookProcessResult> {
+ let parsed: unknown;
+ try {
+  parsed = JSON.parse(rawStdin);
+ } catch {
+  return { exitCode: 0 };
+ }
+ return runHookInput(dialect, event, parsed, opts);
 }

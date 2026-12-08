@@ -127,11 +127,11 @@ export interface FlowRuntime {
  importBinding(call: string, data: unknown): void;
 }
 
-/** Serialized {@link Binding}: the run is named by its generation, not held by reference. */
-export type ExportedBinding = Record<string, FlowCallBinding>;
+/** Serialized {@link Binding} (and `key:` start call bindings): the run is named by its generation, not held by reference. */
+export type ExportedBinding = Record<string, FlowCallBinding & { keyedStart?: true }>;
 
 const FORBIDDEN_EXT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const FORBIDDEN_PROVIDER_IDS = new Set(["__proto__", "constructor", "prototype", "_reflex"]);
+const FORBIDDEN_PROVIDER_IDS = new Set(["__proto__", "constructor", "prototype", "_reflex", "host"]);
 const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const setOwnProperty = (obj: Record<string, unknown>, key: string, value: unknown): void => {
  Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
@@ -158,6 +158,9 @@ const isExternalOwned = (run: Run): boolean => {
  return r !== undefined && Object.hasOwn(r, "externalOwned") && r.externalOwned === true;
 };
 
+/** Neutral snapshot key for host-owned ledger state (SPEC §13.8). */
+const HOST_EXT_KEY = "host";
+
 type LegacyRun = Run & { ledgerId?: unknown; ledgerMarker?: unknown; ledgerHistory?: unknown; ledgerReleased?: unknown };
 function normalizeRunExt(run: Run): void {
  const r = run as LegacyRun;
@@ -182,8 +185,7 @@ function normalizeRunExt(run: Run): void {
  if (legacyReleased !== undefined) extracted.ledgerReleased = legacyReleased;
  if (Object.keys(extracted).length > 0) {
   const ext: Record<string, unknown> = isPlainObject(r.ext) ? cloneOwnRecord(r.ext) : {};
-  const rawNima = Object.hasOwn(ext, "nima") && isPlainObject(ext.nima) ? cloneOwnRecord(ext.nima) : {};
-  ext.nima = { ...rawNima, ...extracted };
+  ext[HOST_EXT_KEY] = { ...(isPlainObject(ext[HOST_EXT_KEY]) ? cloneOwnRecord(ext[HOST_EXT_KEY]) : {}), ...extracted };
   const rawReflex = Object.hasOwn(ext, "_reflex") && isPlainObject(ext._reflex) ? ext._reflex : undefined;
   const existingReflex: Record<string, boolean> = {};
   if (rawReflex && Object.hasOwn(rawReflex, "released") && rawReflex.released === true) existingReflex.released = true;
@@ -545,10 +547,11 @@ const isUsageCall = (command: string | undefined): boolean => {
 
  /** Rebuild from the selected session branch: last snapshot per flow wins. */
  restore(entries: readonly SessionEntry[], preserveBindings = false): void {
-  const bindings = preserveBindings ? [...this.#bound.keys()].map((call) => [call, this.exportBinding(call)!] as const) : [];
+  const bindings = preserveBindings ? [...new Set([...this.#bound.keys(), ...this.#keyed.keys()])].map((call) => [call, this.exportBinding(call)!] as const) : [];
   this.#runs.clear();
   this.#stacks.clear();
   this.#bound.clear();
+  this.#keyed.clear();
   this.#parked.clear();
   // Stop blocks are per run: they rebuild from each run's own snapshot.
   for (const e of entries) {
@@ -618,7 +621,9 @@ const isUsageCall = (command: string | undefined): boolean => {
   // than "nothing loads". Reconcile only once the destination inventory is known.
   if (this.#synced) this.sync(this.#flows);
   for (const [call, binding] of bindings) {
-   const retained = Object.fromEntries(Object.entries(binding).filter(([key, b]) => typeof b.gen === "string" && this.#bindingRun(key, b)?.gen === b.gen));
+   const retained = Object.fromEntries(
+    Object.entries(binding).filter(([key, b]) => b.keyedStart === true || (typeof b.gen === "string" && this.#bindingRun(key, b)?.gen === b.gen)),
+   );
    this.importBinding(call, retained);
   }
  }
@@ -1497,10 +1502,31 @@ const isUsageCall = (command: string | undefined): boolean => {
 
  exportBinding(call: string): ExportedBinding | undefined {
   const bound = this.#bound.get(call);
-  if (!bound) return undefined;
+  const keyed = this.#keyed.get(call);
+  if (!bound && !keyed) return undefined;
   const out: ExportedBinding = {};
-  for (const [key, b] of Object.entries(bound)) {
-   out[key] = { ...(b.rootGen ? { rootGen: b.rootGen, frame: b.frame } : {}), ...(b.run.gen !== undefined ? { gen: b.run.gen } : {}), from: b.from, shared: b.shared, ...(b.step !== undefined ? { step: b.step } : {}), act: b.act, ...(b.source ? { source: structuredClone(b.source) } : {}), ...(b.read !== undefined ? { read: b.read } : {}), fields: { ...b.fields }, ...(b.paths ? { paths: [...b.paths] } : {}), ...(b.args ? { args: structuredClone(b.args) } : {}) };
+  if (bound) {
+   for (const [key, b] of Object.entries(bound)) {
+    out[key] = { ...(b.rootGen ? { rootGen: b.rootGen, frame: b.frame } : {}), ...(b.run.gen !== undefined ? { gen: b.run.gen } : {}), from: b.from, shared: b.shared, ...(b.step !== undefined ? { step: b.step } : {}), act: b.act, ...(b.source ? { source: structuredClone(b.source) } : {}), ...(b.read !== undefined ? { read: b.read } : {}), fields: { ...b.fields }, ...(b.paths ? { paths: [...b.paths] } : {}), ...(b.args ? { args: structuredClone(b.args) } : {}) };
+   }
+  }
+  if (keyed) {
+   for (const [key, k] of Object.entries(keyed)) {
+    if (out[key] !== undefined) continue;
+    out[key] = {
+     keyedStart: true,
+     from: false,
+     shared: false,
+     act: false,
+     fields: {
+      ...(k.fields.tool !== undefined ? { tool: k.fields.tool } : {}),
+      ...(k.fields.command !== undefined ? { command: k.fields.command } : {}),
+      ...(k.fields.path !== undefined ? { path: k.fields.path } : {}),
+     },
+     ...(k.extra?.paths ? { paths: [...k.extra.paths] } : {}),
+     ...(k.extra?.args ? { args: structuredClone(k.extra.args) } : {}),
+    };
+   }
   }
   return out;
  }
@@ -1508,17 +1534,29 @@ const isUsageCall = (command: string | undefined): boolean => {
  importBinding(call: string, data: unknown): void {
   if (!data || typeof data !== "object" || Array.isArray(data)) return;
   const binding: Record<string, Binding> = {};
+  const keyed: Record<string, { fields: Record<string, string | undefined>; extra?: FlowToolExtra }> = {};
   for (const [key, raw] of Object.entries(data as Record<string, unknown>)) {
    if (!raw || typeof raw !== "object") continue;
-   const d = raw as { gen?: unknown; rootGen?: unknown; frame?: unknown; from?: unknown; shared?: unknown; step?: unknown; act?: unknown; read?: unknown; fields?: unknown; paths?: unknown; args?: unknown; source?: FlowCallBinding["source"] };
-   const live = this.#bindingRun(key, d);
-   // Without a matching generation the admission belonged to an earlier run (or a legacy snapshot):
-   // a detached placeholder keeps it from ever counting as the current run's producer.
-   const run: Run = live && typeof d.gen === "string" && live.gen === d.gen ? live : { hash: "", active: false, facts: {}, stuck: 0 };
+   const d = raw as { keyedStart?: unknown; gen?: unknown; rootGen?: unknown; frame?: unknown; from?: unknown; shared?: unknown; step?: unknown; act?: unknown; read?: unknown; fields?: unknown; paths?: unknown; args?: unknown; source?: FlowCallBinding["source"] };
    const f = d.fields && typeof d.fields === "object" ? (d.fields as Record<string, unknown>) : {};
    const field = (v: unknown) => (typeof v === "string" ? v : undefined);
    const paths = Array.isArray(d.paths) && d.paths.every((p) => typeof p === "string") ? [...d.paths] : undefined;
    const args = isPlainObject(d.args) ? cloneOwnRecord(structuredClone(d.args)) : undefined;
+   if (d.keyedStart === true) {
+    const extra: FlowToolExtra | undefined =
+     paths !== undefined || args !== undefined
+      ? { ...(paths !== undefined ? { paths } : {}), ...(args !== undefined ? { args } : {}) }
+      : undefined;
+    keyed[key] = {
+     fields: { tool: field(f.tool), command: field(f.command), path: field(f.path) },
+     ...(extra ? { extra } : {}),
+    };
+    continue;
+   }
+   const live = this.#bindingRun(key, d);
+   // Without a matching generation the admission belonged to an earlier run (or a legacy snapshot):
+   // a detached placeholder keeps it from ever counting as the current run's producer.
+   const run: Run = live && typeof d.gen === "string" && live.gen === d.gen ? live : { hash: "", active: false, facts: {}, stuck: 0 };
    binding[key] = {
     run,
     ...(typeof d.rootGen === "string" && typeof d.frame === "string" ? { rootGen: d.rootGen, frame: d.frame } : {}),
@@ -1534,6 +1572,7 @@ const isUsageCall = (command: string | undefined): boolean => {
    };
   }
   if (Object.keys(binding).length > 0) this.#bound.set(call, binding);
+  if (Object.keys(keyed).length > 0) this.#keyed.set(call, keyed);
  }
 
 

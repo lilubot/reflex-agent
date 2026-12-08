@@ -16,7 +16,7 @@ import {
  statSync,
  writeSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { sha256 } from "../core/index.ts";
 import { atomicHomeWrite, type VerdictCursor } from "../loop/index.ts";
 import { FLOW_TYPE, SPENT_TYPE } from "../runtime/index.ts";
@@ -49,6 +49,9 @@ export interface HookJournalTypes {
  notice: string;
  work: string;
  judgeGeneration: string;
+ deferInject: string;
+ deferFlush: string;
+ subkind: string;
 }
 
 export function journalTypes(prefix: string): HookJournalTypes {
@@ -70,6 +73,9 @@ export function journalTypes(prefix: string): HookJournalTypes {
   notice: `${prefix}.notice`,
   work: `${prefix}.work`,
   judgeGeneration: `${prefix}.judge-generation`,
+  deferInject: `${prefix}.deferinject`,
+  deferFlush: `${prefix}.deferflush`,
+  subkind: `${prefix}.subkind`,
  };
 }
 
@@ -301,6 +307,69 @@ export function withLock<T>(path: string, body: () => T): T {
  }
 }
 
+const asyncLocks = new Map<string, Promise<void>>();
+
+/**
+ * Non-blocking async lock for in-process multi-session hosts (e.g. OpenClaw) and async hook runners.
+ * Serializes concurrent in-process callers on the same path via a promise queue, then acquires the
+ * `<path>.lock` file using `setTimeout` backoff instead of blocking the event loop with `Atomics.wait`.
+ */
+export async function withAsyncLock<T>(path: string, body: () => Promise<T>): Promise<T> {
+ const key = resolve(path);
+ const prev = asyncLocks.get(key) ?? Promise.resolve();
+ let releaseQueue!: () => void;
+ const gate = new Promise<void>((r) => {
+  releaseQueue = r;
+ });
+ const tail = prev.then(() => gate, () => gate);
+ asyncLocks.set(key, tail);
+ await prev;
+ try {
+  const lock = `${path}.lock`;
+  const token = `${process.pid} ${randomUUID()}`;
+  let held = false;
+  try {
+   mkdirSync(dirname(path), { recursive: true });
+   const deadline = Date.now() + WAIT_MS;
+   for (; ;) {
+    try {
+     const fd = openSync(lock, "wx", 0o600);
+     try { writeSync(fd, token); } finally { closeSync(fd); }
+     held = true;
+     break;
+    } catch (e) {
+     const code = (e as NodeJS.ErrnoException).code;
+     const pending = process.platform === "win32" && (code === "EPERM" || code === "EACCES");
+     if (code !== "EEXIST" && !pending) break;
+     try {
+      if (code === "EEXIST" && reclaim(lock)) continue;
+     } catch (s) {
+      if ((s as NodeJS.ErrnoException).code === "ENOENT") continue;
+     }
+     if (Date.now() >= deadline) break;
+     await new Promise((r) => setTimeout(r, 5));
+    }
+   }
+  } catch {
+   // locking is best-effort
+  }
+  try {
+   return await body();
+  } finally {
+   if (held && readToken(lock) === token) {
+    try {
+     rmSync(lock, { force: true });
+    } catch {
+     // a leftover lock goes stale and is reclaimed
+    }
+   }
+  }
+ } finally {
+  if (asyncLocks.get(key) === tail) asyncLocks.delete(key);
+  releaseQueue();
+ }
+}
+
 // ---- verdict cursor persistence (harness rules only) ----
 
 type CursorEntry = VerdictCursor extends Map<string, infer V> ? V : never;
@@ -384,6 +453,17 @@ export function readOpenBindings(entries: readonly Entry[], types: HookJournalTy
   else if (e.customType === types.unbind) open.delete(d.call);
  }
  return open;
+}
+
+export function readDeferredInjects(entries: readonly Entry[], types: HookJournalTypes): string[] {
+ const from = sinceType(entries, types.deferFlush, types.end, types.start);
+ const out: string[] = [];
+ for (const e of entries.slice(from)) {
+  if (e.customType !== types.deferInject) continue;
+  const text = entryData(e).text;
+  if (typeof text === "string" && text.length > 0) out.push(text);
+ }
+ return out;
 }
 
 export function readLastFlowSnapshots(

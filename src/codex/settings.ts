@@ -1,20 +1,29 @@
 // Safe, idempotent Codex CLI hooks.json and optional .codex-plugin/plugin.json merger/unmerger.
-// Zero runtime dependencies: Node builtins and ../hooks/constants.ts only.
-import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+// Zero runtime dependencies: Node builtins, ../hooks/constants.ts, and ../hooks/config-fs.ts only.
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { CODEX_HOOK_EVENTS, installedCodexScript as installedScript, reflexHome, type CodexHookEvent } from "../hooks/constants.ts";
+import {
+ atomicWriteBytes,
+ checkNotSymlink as checkNotSymlinkFs,
+ DEFAULT_TEXT_FORMAT,
+ detectTextFormat,
+ formatUnifiedDiff,
+ serializeJsonWithFormat,
+ writeRawBackup,
+ type ConfigFsErrorCode,
+ type TextFormat,
+} from "../hooks/config-fs.ts";
+import {
+ CODEX_HOOK_EVENTS,
+ installedCodexScript as installedScript,
+ reflexHome,
+ resolveOsHome,
+ type CodexHookEvent,
+} from "../hooks/constants.ts";
 
-export { CODEX_HOOK_EVENTS, type CodexHookEvent };
+export { CODEX_HOOK_EVENTS, formatUnifiedDiff, type CodexHookEvent };
 
-export type CodexSettingsErrorCode =
- | "MALFORMED_JSON"
- | "INVALID_ROOT"
- | "INVALID_HOOKS"
- | "SYMLINK_REFUSED"
- | "READ_ERROR"
- | "WRITE_ERROR";
+export type CodexSettingsErrorCode = ConfigFsErrorCode | "INVALID_HOOKS";
 
 export interface CodexHookCommand {
  type: "command";
@@ -34,12 +43,14 @@ export interface CodexInstallOptions {
  hooksPath?: string;
  /** Override .codex directory (defaults to CODEX_HOME or ~/.codex). */
  codexDir?: string;
- /** Path to reflex-hook.js bundle (defaults to installedCodexScript()). */
+ /** Path to reflex-hook.js bundle (defaults to installedCodexScript(reflexHome(env))). */
  script?: string;
  /** Alias for `script`. */
  scriptPath?: string;
  /** Preview diff without creating directories, backups, or writing files. */
  dryRun?: boolean;
+ /** Environment override for resolving CODEX_HOME, REFLEX_HOME, and HOME/USERPROFILE. */
+ env?: NodeJS.ProcessEnv;
  /** Clock seam for deterministic backup filenames in tests. */
  now?: () => Date | number;
  /** Platform seam for cross-platform command formatting tests. */
@@ -76,6 +87,7 @@ export interface CodexPluginOptions {
  script?: string;
  scriptPath?: string;
  dryRun?: boolean;
+ env?: NodeJS.ProcessEnv;
  name?: string;
  version?: string;
  description?: string;
@@ -97,32 +109,18 @@ export interface CodexPluginResult {
  error?: string;
 }
 
-interface TextFormat {
- hasBom: boolean;
- eol: "\n" | "\r\n";
- indent: string | number;
- trailingNewline: boolean;
-}
-
-const DEFAULT_FORMAT: TextFormat = {
- hasBom: false,
- eol: "\n",
- indent: 2,
- trailingNewline: true,
-};
-
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
  typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Resolve Codex configuration directory, honoring CODEX_HOME. */
+/** Resolve Codex configuration directory, honoring CODEX_HOME and HOME/USERPROFILE. */
 export function codexHome(env: NodeJS.ProcessEnv = process.env): string {
  const override = env.CODEX_HOME?.trim();
- return override ? resolve(override) : join(homedir(), ".codex");
+ return override ? resolve(override) : join(resolveOsHome(env), ".codex");
 }
 
 /** Resolve the hooks.json path under CODEX_HOME (or explicit dir). */
-export function codexHooksPath(dir = codexHome()): string {
- return join(dir, "hooks.json");
+export function codexHooksPath(dir?: string, env: NodeJS.ProcessEnv = process.env): string {
+ return join(dir ?? codexHome(env), "hooks.json");
 }
 
 /** Default installed bundle path under Reflex home: `<home>/runtime/reflex-hook.js`. */
@@ -486,12 +484,7 @@ function parseHooksWithFormat(
  raw: string,
  pathForError = "hooks.json",
 ): { doc: Record<string, unknown>; fmt: TextFormat } {
- const hasBom = raw.startsWith("\uFEFF");
- const body = hasBom ? raw.slice(1) : raw;
- const eol: "\n" | "\r\n" = body.includes("\r\n") ? "\r\n" : "\n";
- const trailingNewline = body.endsWith("\n");
- const indentMatch = body.match(/(?:\r?\n)([ \t]+)\S/);
- const indent: string | number = indentMatch ? indentMatch[1]! : 2;
+ const { body, fmt } = detectTextFormat(raw);
 
  let parsed: unknown;
  try {
@@ -542,7 +535,7 @@ function parseHooksWithFormat(
   }
  }
 
- return { doc: parsed, fmt: { hasBom, eol, indent, trailingNewline } };
+ return { doc: parsed, fmt };
 }
 
 /** Parse and validate a Codex `hooks.json` document; throws descriptive Error on invalid JSON or structure. */
@@ -713,193 +706,6 @@ export function unmergeCodexHooksDoc(existing: Record<string, unknown>): Record<
  return unmergeWithDetails(existing).doc;
 }
 
-function splitDiffLines(text: string): string[] {
- if (text === "") return [];
- const lines = text.split("\n");
- if (lines.at(-1) === "") lines.pop();
- return lines;
-}
-
-interface DiffOp {
- type: " " | "-" | "+";
- line: string;
- oldLine?: number;
- newLine?: number;
-}
-
-/** Format a standard unified diff between two text strings. */
-export function formatUnifiedDiff(before: string, after: string, pathLabel: string): string {
- const beforeNorm = before.replaceAll("\r\n", "\n");
- const afterNorm = after.replaceAll("\r\n", "\n");
- if (beforeNorm === afterNorm) return "";
-
- const oldLines = splitDiffLines(beforeNorm);
- const newLines = splitDiffLines(afterNorm);
- const m = oldLines.length;
- const n = newLines.length;
- const beforeLabel = beforeNorm === "" ? "/dev/null" : pathLabel;
-
- const ops: DiffOp[] = [];
- if (m * n > 2_000_000) {
-  let prefix = 0;
-  while (prefix < m && prefix < n && oldLines[prefix] === newLines[prefix]) {
-   ops.push({ type: " ", line: oldLines[prefix]!, oldLine: prefix + 1, newLine: prefix + 1 });
-   prefix++;
-  }
-  let suffix = 0;
-  while (
-   suffix < m - prefix &&
-   suffix < n - prefix &&
-   oldLines[m - 1 - suffix] === newLines[n - 1 - suffix]
-  ) {
-   suffix++;
-  }
-  for (let i = prefix; i < m - suffix; i++) ops.push({ type: "-", line: oldLines[i]!, oldLine: i + 1 });
-  for (let j = prefix; j < n - suffix; j++) ops.push({ type: "+", line: newLines[j]!, newLine: j + 1 });
-  for (let k = 0; k < suffix; k++) {
-   const oi = m - suffix + k;
-   const ni = n - suffix + k;
-   ops.push({ type: " ", line: oldLines[oi]!, oldLine: oi + 1, newLine: ni + 1 });
-  }
- } else {
-  const cols = n + 1;
-  const dp = new Int32Array((m + 1) * cols);
-  for (let i = m - 1; i >= 0; i--) {
-   for (let j = n - 1; j >= 0; j--) {
-    if (oldLines[i] === newLines[j]) {
-     dp[i * cols + j] = dp[(i + 1) * cols + (j + 1)]! + 1;
-    } else {
-     const down = dp[(i + 1) * cols + j]!;
-     const right = dp[i * cols + (j + 1)]!;
-     dp[i * cols + j] = down >= right ? down : right;
-    }
-   }
-  }
-  let i = 0;
-  let j = 0;
-  while (i < m || j < n) {
-   if (i < m && j < n && oldLines[i] === newLines[j]) {
-    ops.push({ type: " ", line: oldLines[i]!, oldLine: i + 1, newLine: j + 1 });
-    i++;
-    j++;
-   } else if (i < m && (j === n || dp[(i + 1) * cols + j]! >= dp[i * cols + (j + 1)]!)) {
-    ops.push({ type: "-", line: oldLines[i]!, oldLine: i + 1 });
-    i++;
-   } else {
-    ops.push({ type: "+", line: newLines[j]!, newLine: j + 1 });
-    j++;
-   }
-  }
- }
-
- const CONTEXT = 3;
- const changeIndices: number[] = [];
- for (let k = 0; k < ops.length; k++) {
-  if (ops[k]!.type !== " ") changeIndices.push(k);
- }
- if (changeIndices.length === 0) return "";
-
- const hunks: Array<[number, number]> = [];
- for (const idx of changeIndices) {
-  const start = Math.max(0, idx - CONTEXT);
-  const end = Math.min(ops.length - 1, idx + CONTEXT);
-  const prev = hunks.at(-1);
-  if (prev && start <= prev[1] + 1) {
-   prev[1] = Math.max(prev[1], end);
-  } else {
-   hunks.push([start, end]);
-  }
- }
-
- const out: string[] = [`--- ${beforeLabel}`, `+++ ${pathLabel}`];
- for (const [start, end] of hunks) {
-  let oldCount = 0;
-  let newCount = 0;
-  let firstOld: number | undefined;
-  let firstNew: number | undefined;
-  for (let k = start; k <= end; k++) {
-   const op = ops[k]!;
-   if (op.type !== "+") {
-    oldCount++;
-    if (firstOld === undefined) firstOld = op.oldLine;
-   }
-   if (op.type !== "-") {
-    newCount++;
-    if (firstNew === undefined) firstNew = op.newLine;
-   }
-  }
-  let oldBefore = 0;
-  let newBefore = 0;
-  for (let k = 0; k < start; k++) {
-   if (ops[k]!.type !== "+") oldBefore++;
-   if (ops[k]!.type !== "-") newBefore++;
-  }
-  const oldStart = oldCount === 0 ? oldBefore : (firstOld ?? 1);
-  const newStart = newCount === 0 ? newBefore : (firstNew ?? 1);
-  out.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`);
-  for (let k = start; k <= end; k++) {
-   const op = ops[k]!;
-   out.push(`${op.type}${op.line}`);
-  }
- }
-
- return `${out.join("\n")}\n`;
-}
-
-function serializeDocument(doc: Record<string, unknown>, fmt: TextFormat): string {
- let json = JSON.stringify(doc, null, fmt.indent);
- if (fmt.eol === "\r\n") json = json.replace(/\n/g, "\r\n");
- if (fmt.trailingNewline) json += fmt.eol;
- if (fmt.hasBom) json = `\uFEFF${json}`;
- return json;
-}
-
-function toDate(now?: () => Date | number): Date {
- if (!now) return new Date();
- const v = now();
- return v instanceof Date ? v : new Date(v);
-}
-
-function writeRawBackup(targetPath: string, rawBytes: Buffer, mode: number, now?: () => Date | number): string {
- const safeTs = toDate(now).toISOString().replace(/[:.]/g, "-");
- const base = `${targetPath}.bak-${safeTs}`;
- for (let attempt = 0; ; attempt++) {
-  const candidate = attempt === 0 ? base : `${base}-${attempt}`;
-  try {
-   writeFileSync(candidate, rawBytes, { flag: "wx", mode });
-   return candidate;
-  } catch (e) {
-   if ((e as NodeJS.ErrnoException).code === "EEXIST") continue;
-   throw e;
-  }
- }
-}
-
-function atomicWriteBytes(file: string, content: Buffer, mode: number): void {
- const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
- const wait = new Int32Array(new SharedArrayBuffer(4));
- try {
-  writeFileSync(tmp, content, { mode });
-  const deadline = Date.now() + 500;
-  for (; ;) {
-   try {
-    renameSync(tmp, file);
-    return;
-   } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code ?? "";
-    if (!["EPERM", "EACCES", "EBUSY"].includes(code) || Date.now() >= deadline) throw e;
-    Atomics.wait(wait, 0, 0, 10);
-   }
-  }
- } finally {
-  try {
-   rmSync(tmp, { force: true });
-  } catch {
-   // best-effort cleanup
-  }
- }
-}
-
 function resolveTarget(opts?: CodexInstallOptions): {
  hooksPath: string;
  scriptPath: string;
@@ -907,76 +713,28 @@ function resolveTarget(opts?: CodexInstallOptions): {
  now?: () => Date | number;
  platform: NodeJS.Platform;
 } {
- const hooksPath = opts?.hooksPath ? resolve(opts.hooksPath) : codexHooksPath(opts?.codexDir);
- const scriptPath = resolve(opts?.script ?? opts?.scriptPath ?? installedCodexScript(reflexHome()));
+ const env = opts?.env ?? process.env;
+ const hooksPath = opts?.hooksPath ? resolve(opts.hooksPath) : codexHooksPath(opts?.codexDir, env);
+ const scriptPath = resolve(opts?.script ?? opts?.scriptPath ?? installedCodexScript(reflexHome(env)));
  const dryRun = opts?.dryRun === true;
  const platform = opts?.platform ?? process.platform;
  return { hooksPath, scriptPath, dryRun, now: opts?.now, platform };
 }
 
 function checkNotSymlink(filePath: string, dryRun: boolean): CodexInstallResult | undefined {
- try {
-  const dirSt = lstatSync(dirname(filePath));
-  if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) {
-   return {
-    ok: false,
-    hooksPath: filePath,
-    path: filePath,
-    changed: false,
-    dryRun,
-    eventsAffected: [],
-    diff: "",
-    code: "SYMLINK_REFUSED",
-    error: dirSt.isSymbolicLink()
-     ? `Refusing symlinked Codex hooks directory: ${dirname(filePath)}`
-     : `Expected directory at ${dirname(filePath)}`,
-   };
-  }
- } catch (e) {
-  if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
-   return {
-    ok: false,
-    hooksPath: filePath,
-    path: filePath,
-    changed: false,
-    dryRun,
-    eventsAffected: [],
-    diff: "",
-    code: "READ_ERROR",
-    error: `Failed to inspect ${dirname(filePath)}: ${e instanceof Error ? e.message : String(e)}`,
-   };
-  }
- }
- try {
-  const st = lstatSync(filePath);
-  if (st.isSymbolicLink()) {
-   return {
-    ok: false,
-    hooksPath: filePath,
-    path: filePath,
-    changed: false,
-    dryRun,
-    eventsAffected: [],
-    diff: "",
-    code: "SYMLINK_REFUSED",
-    error: `Refusing symlinked Codex hooks file: ${filePath}`,
-   };
-  }
- } catch (e) {
-  if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-  return {
-   ok: false,
-   hooksPath: filePath,
-   path: filePath,
-   changed: false,
-   dryRun,
-   eventsAffected: [],
-   diff: "",
-   code: "READ_ERROR",
-   error: `Failed to inspect ${filePath}: ${e instanceof Error ? e.message : String(e)}`,
-  };
- }
- return undefined;
+ const err = checkNotSymlinkFs(filePath);
+ if (!err) return undefined;
+ return {
+  ok: false,
+  hooksPath: filePath,
+  path: filePath,
+  changed: false,
+  dryRun,
+  eventsAffected: [],
+  diff: "",
+  code: err.code,
+  error: err.error,
+ };
 }
 
 /**
@@ -993,7 +751,7 @@ export function installCodexHooks(opts?: CodexInstallOptions): CodexInstallResul
  let beforeBytes: Buffer | undefined;
  let beforeText = "";
  let fileMode = 0o600;
- let fmt: TextFormat = DEFAULT_FORMAT;
+ let fmt: TextFormat = DEFAULT_TEXT_FORMAT;
  let doc: Record<string, unknown> = {};
 
  if (exists) {
@@ -1049,7 +807,7 @@ export function installCodexHooks(opts?: CodexInstallOptions): CodexInstallResul
   };
  }
 
- const afterText = serializeDocument(merged.doc, fmt);
+ const afterText = serializeJsonWithFormat(merged.doc, fmt);
  const diffBefore = fmt.hasBom && beforeText.startsWith("\uFEFF") ? beforeText.slice(1) : beforeText;
  const diffAfter = fmt.hasBom && afterText.startsWith("\uFEFF") ? afterText.slice(1) : afterText;
  const diff = formatUnifiedDiff(diffBefore, diffAfter, hooksPath);
@@ -1185,7 +943,7 @@ export function uninstallCodexHooks(opts?: CodexInstallOptions): CodexInstallRes
   };
  }
 
- const afterText = serializeDocument(unmerged.doc, fmt);
+ const afterText = serializeJsonWithFormat(unmerged.doc, fmt);
  const diffBefore = fmt.hasBom && beforeText.startsWith("\uFEFF") ? beforeText.slice(1) : beforeText;
  const diffAfter = fmt.hasBom && afterText.startsWith("\uFEFF") ? afterText.slice(1) : afterText;
  const diff = formatUnifiedDiff(diffBefore, diffAfter, hooksPath);
@@ -1250,7 +1008,7 @@ export function codexPluginManifest(opts?: {
 }): Record<string, unknown> {
  return {
   name: opts?.name ?? "reflex",
-  version: opts?.version ?? "0.2.0",
+  version: opts?.version ?? "0.3.0",
   description:
    opts?.description ??
    "Reflex — evidence-backed behavioral guardrails and deterministic workflows for coding agents.",
@@ -1275,6 +1033,7 @@ export function installCodexPlugin(opts: CodexPluginOptions): CodexPluginResult 
   hooksPath,
   script: opts.script ?? opts.scriptPath,
   dryRun: true,
+  env: opts.env,
   now: opts.now,
   platform: opts.platform,
  });
@@ -1413,6 +1172,7 @@ export function installCodexPlugin(opts: CodexPluginOptions): CodexPluginResult 
   hooksPath,
   script: opts.script ?? opts.scriptPath,
   dryRun: false,
+  env: opts.env,
   now: opts.now,
   platform: opts.platform,
  });

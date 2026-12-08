@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import {
   assert,
   assertContains,
@@ -1908,8 +1908,7 @@ export const CASES: E2ECase[] = [
     name: "pack.json manifests exist and load cleanly across all 12 built-in packs",
     async run(ctx) {
       await ctx.withSandbox(async (sb) => {
-        // fleet-release-policy is an internal pack, export-ignored from the public mirror.
-        const copiedDirs = sb.copyShippedPacks().filter((dir) => basename(dir) !== "fleet-release-policy");
+        const copiedDirs = sb.copyShippedPacks();
         assertEqual(copiedDirs.length, SHIPPED_PACKS.length);
 
         for (const packName of SHIPPED_PACKS) {

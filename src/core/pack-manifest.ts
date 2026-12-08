@@ -1,7 +1,7 @@
 import type { PackManifest, ReflexError } from "../types.ts";
 import { parseStrictJSON } from "./json.ts";
 
-export const REFLEX_VERSION = "0.2.0";
+export const REFLEX_VERSION = "0.3.0";
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const ALLOWED_KEYS = new Set(["name", "version", "description", "reflexMin", "depends", "pairsWithSkill", "corpus"]);

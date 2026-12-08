@@ -5,7 +5,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { runHook } from "../../src/claude-code/hook.ts";
 import type { HookOutput } from "../../src/claude-code/hook.ts";
 import { FLOW_TYPE, FLOW_STUCK_TYPE } from "../../src/runtime/index.ts";
@@ -89,8 +89,7 @@ describe("claude-code conformance: packs", () => {
  type Row = { label?: string; event: "tool" | "result"; fields: Record<string, string>; fired: string[]; verdict: "block" | "ask" | "none" };
  const home = temp("packs-home");
  const root = temp("packs-root");
- // The export-ignored fleet-release-policy pack is not shipped; its corpus is test/packs/fleet-release-policy.jsonl.
- cpSync(join(REPO, "packs"), join(home, "packs"), { recursive: true, filter: (p) => basename(p) !== "fleet-release-policy" });
+ cpSync(join(REPO, "packs"), join(home, "packs"), { recursive: true });
  writeFileSync(join(root, "package.json"), "{}");
  writeFileSync(join(root, "pyproject.toml"), "");
  writeFileSync(join(home, "config.json"), JSON.stringify({ injectBudget: 100_000 }));

@@ -21,6 +21,8 @@ function matcherKey(m: FlowMatcher): unknown {
    return ["glob", m.pattern];
   case "args":
    return [`args.${m.path.join(".")}`, m.source];
+  case "lines":
+   return ["lines", m.mode, m.min, m.field, m.source];
   case "and":
    return ["and", m.matchers.map(matcherKey)];
   case "or":
